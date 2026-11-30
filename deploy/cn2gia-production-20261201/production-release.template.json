@@ -1,0 +1,20 @@
+{
+  "owner": "00",
+  "contract_revision": 6,
+  "candidate_id": "",
+  "start_authorized": false,
+  "fixed_binary_sha256": "25854d349fa22793ec95e3ea1c0b915dad01742e3ce232e3e36efd1541164722",
+  "final_boundary_id": "",
+  "production_seal_sha256": "",
+  "old_writers_stopped": false,
+  "old_fire_stopped": false,
+  "old_main_fire_callers_quiesced_or_redirected": false,
+  "final_data_ready": false,
+  "billing_and_sessions_reconciled": false,
+  "schema_startup_reviewed": false,
+  "tasks_single_writer_confirmed": false,
+  "pricing_and_config_reviewed": false,
+  "resource_budget_approved": false,
+  "external_egress_approved": false,
+  "callbacks_unique_authority": false
+}

@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "aligned_at": "2026-12-01",
+  "authority": {
+    "fork_version": "v0.2.26-custom.1",
+    "source": "upgrades/20261129-v0.2.26-custom.1/sub2api-custom-0.2.26-custom.1",
+    "source_tarball": "upgrades/20261129-v0.2.26-custom.1/source-v0.2.26-custom.1.tar.gz",
+    "source_tarball_sha256": "935af88b9662eddf4a178e5bc89a9488c25125e3fd05f33ee3692b1bc61dac86",
+    "production_binary_sha256": "4d0b393da1c38de724622853bec7081938e5138c8d99418eb50de4216a3ffbdc",
+    "production_binary_sha256_evidence": "supplied by operator; not independently located in this workspace"
+  },
+  "active_source": {
+    "path": "source",
+    "fork_version": "v0.2.26-custom.1",
+    "files": 6493,
+    "tree_sha256": "fbccd0bf743c0326950423daee3cf9b04221e7304fc4808b939bbd0f6e78e82f"
+  },
+  "legacy_archive": {
+    "path": "archive/source-legacy-20261201",
+    "fork_version": "v0.2.25-custom.1",
+    "files": 6404,
+    "tree_sha256": "db0ac40c5339021896c03a3fcc30ec3c3a43a69fc049bbf44539cc1516291b3b",
+    "baseline_tarball": "artifacts/source-20d86805.tar.gz",
+    "baseline_tarball_sha256": "46247c8c301e80ac064e0b309af5cbed42390e8647f72a15d797f434451004ac",
+    "baseline_fork_version": "v0.2.25-custom.1"
+  },
+  "alignment_comparison_before_replacement": {
+    "legacy_vs_production": {
+      "changed": 355,
+      "production_only": 100,
+      "legacy_only": 11
+    },
+    "legacy_vs_known_baseline": {
+      "added": 9,
+      "changed": 9,
+      "removed": 0
+    }
+  },
+  "legacy_overlay_not_production_verified": {
+    "bbs_balance_swap": {
+      "status": "experimental; intentionally not merged into active source",
+      "added_files": [
+        "backend/internal/handler/bbs_balance_swap_handler.go",
+        "backend/internal/handler/bbs_balance_swap_handler_test.go",
+        "backend/internal/repository/balance_swap_repo.go",
+        "backend/internal/repository/balance_swap_repo_test.go",
+        "backend/internal/service/balance_swap_service.go",
+        "backend/internal/service/balance_swap_service_test.go",
+        "backend/migrations/362_bbs_balance_swap_ledger.sql"
+      ],
+      "modified_integration_files": [
+        "backend/cmd/server/wire_gen.go",
+        "backend/internal/config/config.go",
+        "backend/internal/handler/handler.go",
+        "backend/internal/handler/wire.go",
+        "backend/internal/repository/wire.go",
+        "backend/internal/server/router.go",
+        "backend/internal/service/wire.go",
+        "backend/internal/web/embed_on.go",
+        "backend/internal/web/embed_test.go"
+      ]
+    },
+    "deploy_repair_note": {
+      "status": "historical local note; retained only in archive",
+      "files": [
+        "deploy/repairs/20261130-memory-high/README.md",
+        "deploy/repairs/20261130-memory-high/cn2gia-fire-memory-high.conf"
+      ]
+    },
+    "present_in_legacy_but_absent_from_production_source": [
+      "frontend/src/views/user/UserCouponsView.vue",
+      "frontend/src/views/user/__tests__/UserCouponsView.spec.ts"
+    ],
+    "source_only_tool_directory": null
+  },
+  "copy_policy": {
+    "recursive_source_copy": true,
+    "git_metadata_copied": false,
+    "dependency_or_build_directory_copied": false,
+    "excluded_directory_names": [
+      ".git",
+      "node_modules",
+      "vendor",
+      ".venv",
+      "venv",
+      ".cache",
+      "dist",
+      "build",
+      "coverage",
+      "target",
+      ".next",
+      ".nuxt"
+    ]
+  }
+}

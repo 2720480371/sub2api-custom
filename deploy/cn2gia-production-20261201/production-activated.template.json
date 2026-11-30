@@ -1,0 +1,11 @@
+{
+  "owner": "00",
+  "kind": "production-activated",
+  "contract_revision": 6,
+  "candidate_id": "",
+  "fixed_binary_sha256": "25854d349fa22793ec95e3ea1c0b915dad01742e3ce232e3e36efd1541164722",
+  "production_seal_sha256": "",
+  "final_boundary_id": "",
+  "first_validation_completed": false,
+  "accepted_at": ""
+}
