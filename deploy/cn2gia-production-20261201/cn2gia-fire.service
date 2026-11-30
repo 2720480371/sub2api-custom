@@ -1,0 +1,45 @@
+[Unit]
+Description=Fire Sub2API production (fixed 20d86805 binary)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=cn2-fire
+Group=cn2-fire
+WorkingDirectory=/opt/cn2gia-migration/02/production
+EnvironmentFile=/opt/cn2gia-migration/02/private/production.env
+LoadCredential=fire-config:/opt/cn2gia-migration/02/private/production-config.yaml
+ExecStartPre=+/usr/bin/python3 /opt/cn2gia-migration/02/production/production-preflight.py
+ExecStart=/opt/cn2gia-migration/02/artifacts/sub2api
+Restart=no
+KillSignal=SIGTERM
+# Close admission and drain HTTP/WS + billing before stopping.
+# Native HTTP Shutdown is only 5 seconds; this unit does not extend it.
+TimeoutStopSec=infinity
+SendSIGKILL=no
+MemoryHigh=infinity
+MemoryMax=infinity
+TasksMax=infinity
+LimitNOFILE=8192
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+ReadWritePaths=/opt/cn2gia-migration/02/production/data
+ReadWritePaths=/opt/cn2gia-migration/02/production/tmp
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+StandardOutput=journal
+StandardError=journal
+
+# No Install section: 00 controls install/start/enable in the final runbook.
+# Real upstreams need egress. The synthetic localhost-only policy is not inherited.
