@@ -185,7 +185,7 @@ export default {
       },
       groupManage: {
         title: '📦 Step 1: Group Management',
-        description: '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;"><b>What is a Group?</b></p><p style="margin-bottom: 12px;">Groups are the core concept of Sub2API, like a "service package":</p><ul style="margin-left: 20px; margin-bottom: 12px; font-size: 13px;"><li>🎯 Each group can contain multiple upstream accounts</li><li>💰 Each group has independent billing multiplier</li><li>👥 Can be set as public or exclusive</li></ul><p style="margin-top: 12px; padding: 8px 12px; background: #f0fdf4; border-left: 3px solid #10b981; border-radius: 4px; font-size: 13px;"><b>💡 Example:</b> You can create "VIP Premium" (high rate) and "Free Trial" (low rate) groups</p><p style="margin-top: 16px; color: #10b981; font-weight: 600;">👉 Click "Group Management" on the left sidebar</p></div>'
+        description: '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;"><b>What is a Group?</b></p><p style="margin-bottom: 12px;">Groups are the core concept of Sub2API, like a "service package":</p><ul style="margin-left: 20px; margin-bottom: 12px; font-size: 13px;"><li>🎯 Each group can contain multiple upstream accounts</li><li>💰 Each group has independent billing multiplier</li><li>👥 Can be set as public or exclusive</li></ul><p style="margin-top: 12px; padding: 8px 12px; background: #f0fdf4; border-left: 3px solid #10b981; border-radius: 4px; font-size: 13px;"><b>💡 Example:</b> You can create "VIP Premium" (high rate) and "Free Trial" (low rate) groups</p><p style="margin-top: 16px; color: #10b981; font-weight: 600;">👉 Click "Groups" in the navigation menu</p></div>'
       },
       createGroup: {
         title: '➕ Create New Group',
@@ -217,7 +217,7 @@ export default {
       },
       accountManage: {
         title: '🔗 Step 2: Add Account',
-        description: '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;"><b>Great! Group created successfully 🎉</b></p><p style="margin-bottom: 12px;">Now add upstream AI service accounts to enable actual service delivery.</p><div style="padding: 8px 12px; background: #eff6ff; border-left: 3px solid #3b82f6; border-radius: 4px; font-size: 13px; margin-bottom: 12px;"><b>🔑 Account Purpose:</b><ul style="margin: 8px 0 0 16px;"><li>Connect to upstream AI services (Claude, GPT, etc.)</li><li>One group can contain multiple accounts (load balancing)</li><li>Supports OAuth and Session Key methods</li></ul></div><p style="margin-top: 16px; color: #10b981; font-weight: 600;">👉 Click "Account Management" on the left sidebar</p></div>'
+        description: '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;"><b>Great! Group created successfully 🎉</b></p><p style="margin-bottom: 12px;">Now add upstream AI service accounts to enable actual service delivery.</p><div style="padding: 8px 12px; background: #eff6ff; border-left: 3px solid #3b82f6; border-radius: 4px; font-size: 13px; margin-bottom: 12px;"><b>🔑 Account Purpose:</b><ul style="margin: 8px 0 0 16px;"><li>Connect to upstream AI services (Claude, GPT, etc.)</li><li>One group can contain multiple accounts (load balancing)</li><li>Supports OAuth and Session Key methods</li></ul></div><p style="margin-top: 16px; color: #10b981; font-weight: 600;">👉 Click "Accounts" in the navigation menu</p></div>'
       },
       createAccount: {
         title: '➕ Add New Account',
@@ -252,9 +252,13 @@ export default {
         title: '✅ Save Account',
         description: '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;">Confirm the information and click save.</p><div style="padding: 8px 12px; background: #eff6ff; border-left: 3px solid #3b82f6; border-radius: 4px; font-size: 13px; margin-bottom: 12px;"><b>📌 OAuth Flow:</b><ul style="margin: 8px 0 0 16px;"><li>Will redirect to service provider page after clicking save</li><li>Complete login and authorization on provider page</li><li>Auto-return after successful authorization</li></ul></div><p style="padding: 8px 12px; background: #f0fdf4; border-left: 3px solid #10b981; border-radius: 4px; font-size: 13px;"><b>📌 Next Step:</b> After adding account, we\'ll create an API key</p><p style="margin-top: 12px; color: #10b981; font-weight: 600;">👉 Click "Save" button</p></div>'
       },
+      switchToUser: {
+        title: 'Return to user workspace',
+        description: 'You can create and manage personal API keys in the user workspace. Click “Return to user workspace” at the top to continue.'
+      },
       keyManage: {
         title: '🔑 Step 3: Generate Key',
-        description: '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;"><b>Congratulations! Account setup complete 🎉</b></p><p style="margin-bottom: 12px;">Final step: generate an API Key to test if the service works properly.</p><div style="padding: 8px 12px; background: #eff6ff; border-left: 3px solid #3b82f6; border-radius: 4px; font-size: 13px; margin-bottom: 12px;"><b>🔑 API Key Purpose:</b><ul style="margin: 8px 0 0 16px;"><li>Credential for calling AI services</li><li>Each key is bound to one group</li><li>Can set quota and expiration</li><li>Supports independent usage statistics</li></ul></div><p style="margin-top: 16px; color: #10b981; font-weight: 600;">👉 Click "API Keys" on the left sidebar</p></div>'
+        description: '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;"><b>Congratulations! Account setup complete 🎉</b></p><p style="margin-bottom: 12px;">Final step: generate an API Key to test if the service works properly.</p><div style="padding: 8px 12px; background: #eff6ff; border-left: 3px solid #3b82f6; border-radius: 4px; font-size: 13px; margin-bottom: 12px;"><b>🔑 API Key Purpose:</b><ul style="margin: 8px 0 0 16px;"><li>Credential for calling AI services</li><li>Each key is bound to one group</li><li>Can set quota and expiration</li><li>Supports independent usage statistics</li></ul></div><p style="margin-top: 16px; color: #10b981; font-weight: 600;">👉 Click "API Keys" in the navigation menu</p></div>'
       },
       createKey: {
         title: '➕ Create Key',
@@ -285,7 +289,7 @@ export default {
       },
       keyManage: {
         title: '🔑 API Key Management',
-        description: '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;">Manage all your API access keys here.</p><p style="padding: 8px 12px; background: #eff6ff; border-left: 3px solid #3b82f6; border-radius: 4px; font-size: 13px;"><b>📌 What is an API Key?</b><br/>An API key is your credential for accessing AI services, like a key that allows your application to call AI capabilities.</p><p style="margin-top: 12px; color: #10b981; font-weight: 600;">👉 Click to enter key page</p></div>'
+        description: '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;">Manage all your API access keys here.</p><p style="padding: 8px 12px; background: #eff6ff; border-left: 3px solid #3b82f6; border-radius: 4px; font-size: 13px;"><b>📌 What is an API Key?</b><br/>An API key is your credential for accessing AI services, like a key that allows your application to call AI capabilities.</p><p style="margin-top: 12px; color: #10b981; font-weight: 600;">👉 Click "API Keys" in the navigation menu</p></div>'
       },
       createKey: {
         title: '➕ Create New Key',
@@ -310,6 +314,103 @@ export default {
 
   // Payment System
   payment: {
+    qqCheckout: {
+      title: 'QQ recharge payment',
+      intro: 'No sign-in required. Payment credits the account linked to the QQ that requested this order. The recipient and amount cannot be changed.',
+      credit: 'Expected account credit',
+      bonus: 'Included bonus',
+      fee: 'Fee rate (included in payment)',
+      expires: 'Payment deadline',
+      pending: 'Awaiting payment. Check the amount and currency. This page updates the payment result automatically.',
+      confirming: 'Confirming payment and account credit. Do not pay again.',
+      completed: 'Recharge credited. You can check your balance in QQ.',
+      expired: 'This order has expired. Do not pay it. Start a new recharge command in QQ if needed.',
+      closed: 'Order status: {status}. This order no longer accepts payment. Do not pay again.',
+      missing: 'The payment link is incomplete. Open the complete link sent by the QQ bot.',
+      invalid: 'This payment link is invalid or has expired. Check the recharge result in QQ, or start a new recharge if needed.',
+      loadFailed: 'Payment information could not be loaded. Refresh later. If you have paid, do not pay again.',
+      unavailable: 'Payment details are unavailable. Refresh or check the instructions in QQ.',
+      openPayment: 'Open payment page',
+      refresh: 'Refresh payment status',
+      copied: 'Copied',
+      copyFailed: 'Copy failed. Copy the details above manually.',
+      footer: 'This link is for this recharge only. Do not forward the payment link.',
+    },
+    usdt: {
+      "title": "USDT top-up",
+      liveRate: 'Live exchange rate',
+      convertedAmount: 'Payment equivalent in CNY',
+      allocateOnConfirm: 'Confirm to reserve your payment amount with up to 1% off. The dialog will show the final amount, exchange rate and account credit.',
+      baseAmount: 'Before discount',
+      discountAmount: 'Order discount',
+      rateSource: 'Binance P2P Express buy reference price (USDT/CNY)',
+      rateLoading: 'Getting the USDT exchange rate…',
+      rateUnavailable: 'The USDT exchange rate is temporarily unavailable.',
+      rateChanged: 'The USDT exchange rate has changed. Review the updated amount and confirm again.',
+      "network": "Transfer network",
+      "ratePreview": "Live Binance reference: 1 USDT = ¥{rate}, locked when ordered",
+      "quoteNotice": "Recharge in CNY and use the selected blockchain network. The final payment amount appears after confirmation.",
+      "deadlineNotice": "Allow time for network confirmation. Receipt must be confirmed before the countdown ends. Late payments require manual review.",
+      "minimum": "Net deposit must exceed {amount} USDT on this network. Change the amount or network.",
+      "back": "Back to recharge",
+      "openOrder": "View recharge order",
+      "orderStatus": {
+        "confirming": "Confirming deposit",
+        "review": "Needs review",
+        "creditPending": "Crediting balance"
+      },
+      "resumedOrder": "Your existing on-chain recharge order is open. Cancel it before choosing another amount or network.",
+      "confirming": "Transfer detected. Waiting for confirmation. If it is not confirmed by the payment deadline, this order will expire and require manual review. Do not send another payment.",
+      "creditPending": "Payment received. Your balance credit is being processed. Do not send another payment.",
+      "success": "Recharge complete. Your balance has been credited.",
+      "review": "This order requires manual review. Contact an administrator with the order number and transaction hash. Do not pay again.",
+      "expired": "This order has expired and automatic balance credit is closed. Do not send funds. If you paid or confirmation arrived late, contact an administrator with your order number and transaction hash.",
+      "networkLabel": "Required payment network",
+      "networkWarning": "Send USDT on {network}. A transfer on another network may never arrive.",
+      "qrNetwork": "{network} only",
+      "qrAlt": "USDT receiving address QR code",
+      "qrNotice": "The QR contains only the address. Verify the network and amount before sending.",
+      "exactAmount": "Exact net deposit",
+      "expectedCredit": "Expected balance increase of {amount} credits",
+      "address": "Receiving address",
+      "copy": "Copy amount",
+      "copyAddress": "Copy address",
+      "exactNotice": "The receiving address must receive exactly {amount} USDT. Pay fees separately and check the net amount on your withdrawal screen.",
+      "waiting": "Waiting for on-chain payment",
+      "orderAmount": "CNY recharge amount",
+      "cnyPay": "CNY quote after promotions and fees",
+      "rate": "Locked exchange rate",
+      "check": "Refresh status",
+      "cancel": "Cancel payment",
+      "invalid": "Incomplete order information. Payment is unavailable.",
+      "error": "Unable to check the order. Refresh shortly. If you already paid, do not send again.",
+      "copied": "Copied",
+      "copyError": "Copy failed. Please copy manually.",
+      "errors": {
+            "USDT_AMOUNT_OCCUPIED": "No two-decimal payment amount is available within the 1% discount limit. Change the top-up amount or network, or try later.",
+            "USDT_VERIFICATION_UNAVAILABLE": "We could not verify the transfer status. Your order is still open. Try cancelling again shortly.",
+            "USDT_NETWORK_UNAVAILABLE": "Network unavailable or deposit below minimum. Choose a different network or amount.",
+            "USDT_NETWORK_REQUIRED": "Select a USDT transfer network."
+      }
+},
+    binancePay: {
+      title: 'USDT top-up', receiver: 'Recipient Binance UID', amount: 'Pay this exact amount', credited: 'Account credit',
+      uidTransfer: 'Binance UID transfer',
+      instructions: 'Open Binance App → Pay → Send. Use the UID below to send USDT to the recipient.',
+      amountNote: 'The fractional amount identifies this order. Pay all 8 decimal places exactly. Do not use on-chain withdrawals or another asset.',
+      quoteNotice: 'Your selected credit in CNY is converted to USDT. Pay the exact amount on your order, including its identifying suffix of less than 0.01 USDT.',
+      liveRate: 'Live exchange rate',
+      convertedAmount: 'CNY equivalent',
+      expectedCredit: 'Expected balance increase',
+      rateSource: 'Binance P2P Express buy reference price (USDT/CNY)',
+      rateLoading: 'Getting the USDT exchange rate…',
+      rateUnavailable: 'The USDT exchange rate is temporarily unavailable.',
+      rateChanged: 'The USDT exchange rate has changed. Review the updated amount and confirm again.',
+      waiting: 'Waiting for payment confirmation', success: 'Credited', expired: 'This order has expired. Do not pay now. If you already paid, check the payment status.',
+      error: 'Unable to check payment right now. Please try again.', invalid: 'No payable Binance order found.',
+      check: 'Refresh status', copy: 'Copy', copied: 'Copied', copyError: 'Could not copy. Please select and copy manually.', back: 'Back to top-up', expires: 'Pay before',
+    },
+
     title: 'Recharge / Subscription',
     amountLabel: 'Amount',
     paymentAmount: 'Payment Amount',
@@ -334,6 +435,8 @@ export default {
       wxpay: 'WeChat Pay',
       stripe: 'Stripe',
       airwallex: 'Airwallex',
+      binance_usdt: 'On-chain USDT',
+      binance_pay: 'USDT',
       card: 'Card',
       link: 'Link',
       alipay_direct: 'Alipay (Direct)',
@@ -460,6 +563,9 @@ export default {
       GROUP_NOT_FOUND: 'Subscription group is no longer available.',
       GROUP_TYPE_MISMATCH: 'Group is not a subscription type.',
       TOO_MANY_PENDING: 'Too many pending orders (max {max}). Please complete or cancel existing orders first.',
+      PAYMENT_ORDER_RATE_LIMITED: 'Too many order attempts. Please try again shortly.',
+      PAYMENT_ORDER_LIMIT_UNAVAILABLE: 'Payment orders are temporarily unavailable. Please try again shortly.',
+      USDT_RATE_ABNORMAL: 'The USDT exchange rate is outside safety limits. New USDT orders are temporarily unavailable. Please try again later.',
       DAILY_LIMIT_EXCEEDED: 'Daily recharge limit reached. Remaining: {remaining}.',
       PAYMENT_GATEWAY_ERROR: 'Payment method is unavailable.',
       NO_AVAILABLE_INSTANCE: 'No payment channel available right now.',

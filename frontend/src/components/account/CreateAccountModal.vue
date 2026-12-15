@@ -45,8 +45,6 @@
       @submit.prevent="handleSubmit"
       class="space-y-5"
     >
-      <ExcelBPSSettings v-if="form.platform === 'openai' && accountCategory === 'oauth-based' && form.type === 'oauth'" v-model="excelBPSConfig" :groups="groups" :allow-composite="!authStore.isSimpleMode" />
-
       <div>
         <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
           <label class="input-label mb-0">{{ t('admin.accounts.accountName') }}</label>
@@ -279,6 +277,19 @@
             <PlatformIcon :platform="spec.id" size="sm" />
             {{ spec.display_name }}
           </button>
+          <button
+            type="button"
+            @click="selectOllamaCloudPlatform()"
+            :class="[
+              'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium transition-all',
+              form.platform === 'ollama_cloud'
+                ? 'bg-white text-stone-700 shadow-sm dark:bg-dark-600 dark:text-stone-300'
+                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
+            ]"
+          >
+            <PlatformIcon platform="ollama_cloud" size="sm" />
+            Ollama
+          </button>
         </div>
       </div>
 
@@ -415,13 +426,13 @@
       <!-- Account Type Selection (OpenAI) -->
       <div v-if="form.platform === 'openai'">
         <label class="input-label">{{ t('admin.accounts.accountType') }}</label>
-        <div class="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-3" data-tour="account-form-type">
+        <div class="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-3" data-tour="account-form-type">
           <button
             type="button"
-            @click="selectOpenAIOAuth(false)"
+            @click="selectOpenAIOAuth()"
             :class="[
               'flex items-center gap-3 rounded-lg border-2 p-3 text-left transition-all',
-              accountCategory === 'oauth-based' && !openaiBPSOAuth
+              accountCategory === 'oauth-based'
                 ? 'border-green-500 bg-green-50 dark:bg-green-900/20'
                 : 'border-gray-200 hover:border-green-300 dark:border-dark-600 dark:hover:border-green-700'
             ]"
@@ -429,7 +440,7 @@
             <div
               :class="[
                 'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg',
-                accountCategory === 'oauth-based' && !openaiBPSOAuth
+                accountCategory === 'oauth-based'
                   ? 'bg-green-500 text-white'
                   : 'bg-gray-100 text-gray-500 dark:bg-dark-600 dark:text-gray-400'
               ]"
@@ -444,18 +455,7 @@
 
           <button
             type="button"
-            data-testid="select-excel-oauth"
-            :disabled="appStore.cachedPublicSettings?.excel_bps_enabled === false"
-            @click="selectOpenAIOAuth(true)"
-            :class="['rounded-lg border-2 p-3 text-left transition-all disabled:opacity-50', isOpenAIBPSOAuth ? 'border-green-500 bg-green-50 dark:bg-green-900/20' : 'border-gray-200 dark:border-dark-600']"
-          >
-            <span class="block text-sm font-medium">{{ t('admin.accounts.oauth.openai.excelTitle') }}</span>
-            <span class="text-xs text-gray-500">{{ t('admin.accounts.oauth.openai.excelTypeDesc') }}</span>
-          </button>
-
-          <button
-            type="button"
-            @click="accountCategory = 'apikey'; openaiBPSOAuth = false"
+            @click="accountCategory = 'apikey'"
             :class="[
               'flex items-center gap-3 rounded-lg border-2 p-3 text-left transition-all',
               accountCategory === 'apikey'
@@ -591,6 +591,128 @@
               <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.opencodeGo.accountMode.goDesc') }}</span>
             </div>
           </button>
+        </div>
+      </div>
+
+      <!-- Ollama Cloud Account Mode (legacy window vs monthly credits) -->
+      <div v-if="form.platform === 'ollama_cloud'">
+        <label class="input-label">{{ t('admin.accounts.ollamaCloud.accountMode.title') }}</label>
+        <div class="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            @click="ollamaAccountMode = 'ollama_legacy'"
+            :class="[
+              'flex items-center gap-3 rounded-lg border-2 p-3 text-left transition-all',
+              ollamaAccountMode === 'ollama_legacy'
+                ? cnAccentActiveClass
+                : 'border-gray-200 hover:border-gray-400 dark:border-dark-600 dark:hover:border-gray-600'
+            ]"
+          >
+            <div
+              :class="[
+                'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg',
+                ollamaAccountMode === 'ollama_legacy'
+                  ? cnAccentIconClass
+                  : 'bg-gray-100 text-gray-500 dark:bg-dark-600 dark:text-gray-400'
+              ]"
+            >
+              <Icon name="bolt" size="sm" />
+            </div>
+            <div>
+              <span class="block text-sm font-medium text-gray-900 dark:text-white">{{ t('admin.accounts.ollamaCloud.accountMode.legacy') }}</span>
+              <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.ollamaCloud.accountMode.legacyDesc') }}</span>
+            </div>
+          </button>
+          <button
+            type="button"
+            @click="ollamaAccountMode = 'ollama_credits'"
+            :class="[
+              'flex items-center gap-3 rounded-lg border-2 p-3 text-left transition-all',
+              ollamaAccountMode === 'ollama_credits'
+                ? cnAccentActiveClass
+                : 'border-gray-200 hover:border-gray-400 dark:border-dark-600 dark:hover:border-gray-600'
+            ]"
+          >
+            <div
+              :class="[
+                'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg',
+                ollamaAccountMode === 'ollama_credits'
+                  ? cnAccentIconClass
+                  : 'bg-gray-100 text-gray-500 dark:bg-dark-600 dark:text-gray-400'
+              ]"
+            >
+              <Icon name="creditCard" size="sm" />
+            </div>
+            <div>
+              <span class="block text-sm font-medium text-gray-900 dark:text-white">{{ t('admin.accounts.ollamaCloud.accountMode.credits') }}</span>
+              <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.ollamaCloud.accountMode.creditsDesc') }}</span>
+            </div>
+          </button>
+        </div>
+        <!-- credits 模式的月度信用额度（USD）：额度分母，告警与面板按此派生百分比 -->
+        <div v-if="ollamaAccountMode === 'ollama_credits'" class="mt-3">
+          <label class="input-label">{{ t('admin.accounts.ollamaCloud.accountMode.monthlyCreditUsd') }}</label>
+          <input
+            v-model="ollamaMonthlyCreditUsdInput"
+            type="number"
+            min="0"
+            step="any"
+            class="input"
+            :placeholder="t('admin.accounts.ollamaCloud.accountMode.monthlyCreditUsdPlaceholder')"
+            data-testid="ollama-monthly-credit-usd"
+          />
+          <div class="mt-2 flex gap-2">
+            <button
+              type="button"
+              class="rounded-md border border-gray-200 px-3 py-1 text-xs font-medium text-gray-600 transition-all hover:border-stone-400 hover:text-stone-600 dark:border-dark-600 dark:text-gray-400 dark:hover:border-stone-500 dark:hover:text-stone-300"
+              data-testid="ollama-credit-preset-60"
+              @click="ollamaMonthlyCreditUsdInput = '60'"
+            >
+              60
+            </button>
+            <button
+              type="button"
+              class="rounded-md border border-gray-200 px-3 py-1 text-xs font-medium text-gray-600 transition-all hover:border-stone-400 hover:text-stone-600 dark:border-dark-600 dark:text-gray-400 dark:hover:border-stone-500 dark:hover:text-stone-300"
+              data-testid="ollama-credit-preset-300"
+              @click="ollamaMonthlyCreditUsdInput = '300'"
+            >
+              300
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 账号级自动停调阈值覆盖（可选）：留空/100 表示跟随系统平台阈值 -->
+      <div
+        v-if="supportsCreateSchedulingThresholdOverride"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+        data-testid="create-account-scheduling-threshold"
+      >
+        <div class="mb-2 flex items-center justify-between">
+          <div>
+            <label class="input-label mb-0">{{ t('admin.accounts.accountSchedulingThresholdOverride') }}</label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.cnProviders.schedulingThresholdCreateHint') }}
+            </p>
+          </div>
+          <input
+            v-model="createSchedulingThresholdOverrideEnabled"
+            data-testid="create-account-scheduling-threshold-enabled"
+            type="checkbox"
+            class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+        </div>
+        <div v-if="createSchedulingThresholdOverrideEnabled">
+          <label class="input-label">{{ t('admin.accounts.accountSchedulingThresholdOverrideValue') }}</label>
+          <input
+            v-model.number="createSchedulingThresholdOverrideValue"
+            data-testid="create-account-scheduling-threshold-value"
+            type="number"
+            min="1"
+            max="100"
+            class="input"
+          />
+          <p class="input-hint">{{ t('admin.accounts.accountSchedulingThresholdOverrideDisabledHint') }}</p>
         </div>
       </div>
 
@@ -3514,6 +3636,54 @@
         </div>
       </div>
 
+      <!-- OpenAI API Key 忽略上游 default 档位降级开关 -->
+      <div
+        v-if="form.platform === 'openai' && accountCategory === 'apikey'"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div class="flex items-center justify-between gap-4">
+          <div>
+            <label
+              id="create-openai-ignore-default-service-tier-downgrade-label"
+              class="input-label mb-0"
+            >
+              {{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngrade') }}
+            </label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngradeDesc') }}
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="openai-ignore-default-service-tier-downgrade-toggle"
+            role="switch"
+            aria-labelledby="create-openai-ignore-default-service-tier-downgrade-label"
+            :disabled="!isCustomOpenAIBaseUrl(apiKeyBaseUrl)"
+            :aria-checked="ignoreDefaultTierDowngrade"
+            @click="openAIIgnoreDefaultServiceTierDowngradeEnabled = !openAIIgnoreDefaultServiceTierDowngradeEnabled"
+            :class="[
+              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
+              'disabled:cursor-not-allowed disabled:opacity-50',
+              ignoreDefaultTierDowngrade ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
+            ]"
+          >
+            <span
+              :class="[
+                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                ignoreDefaultTierDowngrade ? 'translate-x-5' : 'translate-x-0'
+              ]"
+            />
+          </button>
+        </div>
+        <p
+          v-if="isCustomOpenAIBaseUrl(apiKeyBaseUrl) && !openAIIgnoreDefaultServiceTierDowngradeEnabled"
+          class="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:bg-amber-900/20 dark:text-amber-300"
+          data-testid="openai-ignore-default-service-tier-downgrade-custom-base-url-hint"
+        >
+          {{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngradeCustomBaseUrlHint') }}
+        </p>
+      </div>
+
       <div
         v-if="(form.platform === 'openai' && accountCategory === 'oauth-based')"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
@@ -3563,6 +3733,38 @@
               :class="[
                 'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
                 codexCLIOnlyAppServerEnabled ? 'translate-x-5' : 'translate-x-0'
+              ]"
+            />
+          </button>
+        </div>
+      </div>
+
+      <div
+        v-if="form.platform === 'openai' && accountCategory === 'oauth-based'"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div class="flex items-center justify-between">
+          <div>
+            <label class="input-label mb-0">{{ t('admin.accounts.openai.codexRequestCompression') }}</label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.openai.codexRequestCompressionDesc') }}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            data-testid="create-codex-request-compression-toggle"
+            :aria-checked="codexRequestCompressionEnabled"
+            @click="codexRequestCompressionEnabled = !codexRequestCompressionEnabled"
+            :class="[
+              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
+              codexRequestCompressionEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
+            ]"
+          >
+            <span
+              :class="[
+                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                codexRequestCompressionEnabled ? 'translate-x-5' : 'translate-x-0'
               ]"
             />
           </button>
@@ -3814,18 +4016,17 @@
         :allow-multiple="form.platform === 'anthropic'"
         :show-cookie-option="form.platform === 'anthropic'"
         :show-refresh-token-option="form.platform === 'openai' || form.platform === 'antigravity' || form.platform === 'grok'"
-        :show-mobile-refresh-token-option="form.platform === 'openai' && !isOpenAIBPSOAuth"
+        :show-mobile-refresh-token-option="form.platform === 'openai'"
         :show-session-token-option="false"
         :show-access-token-option="false"
-        :show-codex-session-import-option="form.platform === 'openai' && !isOpenAIBPSOAuth"
-        :show-agent-identity-option="form.platform === 'openai' && !isOpenAIBPSOAuth"
-        :show-codex-pat-option="form.platform === 'openai' && !isOpenAIBPSOAuth"
+        :show-codex-session-import-option="form.platform === 'openai'"
+        :show-agent-identity-option="form.platform === 'openai'"
+        :show-codex-pat-option="form.platform === 'openai'"
         :show-sso-option="form.platform === 'grok'"
         :show-email-password-option="false"
         :show-manual-option="true"
         :initial-input-method="'manual'"
         :platform="form.platform"
-        :excel-oauth="isOpenAIBPSOAuth"
         :show-project-id="geminiOAuthType === 'code_assist'"
         @generate-url="handleGenerateUrl"
         @cookie-auth="handleCookieAuth"
@@ -4153,12 +4354,10 @@
 </template>
 
 <script setup lang="ts">
-import ExcelBPSSettings from './ExcelBPSSettings.vue'
-import { validBPSRecoveryInterval, hasValidExcelBPS403Target, readExcelBPSConfig, writeExcelBPSConfig } from '@/utils/excelBps'
+import { requestConfirmation } from '@/composables/useDialogRequest'
 import { ref, reactive, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
-import { useAuthStore } from '@/stores/auth'
 
 import {
   claudeModels,
@@ -4170,13 +4369,14 @@ import {
   isValidWildcardPattern
 } from '@/composables/useModelWhitelist'
 import { adminAPI } from '@/api/admin'
+import { SCHEDULING_THRESHOLD_PLATFORMS } from '@/api/admin/settings'
 import { useQuotaNotifyState } from '@/composables/useQuotaNotifyState'
 import {
   useAccountOAuth,
   type AddMethod,
   type AuthInputMethod
 } from '@/composables/useAccountOAuth'
-import { useOpenAIOAuth, OPENAI_EXCEL_OAUTH_CLIENT_ID } from '@/composables/useOpenAIOAuth'
+import { useOpenAIOAuth } from '@/composables/useOpenAIOAuth'
 import { useGeminiOAuth } from '@/composables/useGeminiOAuth'
 import { useAntigravityOAuth } from '@/composables/useAntigravityOAuth'
 import { useGrokOAuth } from '@/composables/useGrokOAuth'
@@ -4223,6 +4423,10 @@ import OpenCodeGoProtocolRulesEditor from '@/components/account/OpenCodeGoProtoc
 import HeaderOverrideEditor from '@/components/account/HeaderOverrideEditor.vue'
 import { allSelectedGroupsEnableLongContextPricing } from '@/components/account/longContextBilling'
 import {
+  OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY,
+  isCustomOpenAIBaseUrl
+} from '@/components/account/openaiServiceTierBilling'
+import {
   applyAntigravityProjectID,
   applyHeaderOverride,
   applyInterceptWarmup,
@@ -4236,6 +4440,7 @@ import {
   isCNProviderPlatform,
   isHeaderOverrideCapable,
   isMultiProtocolApiKeyPlatform,
+  parseOllamaMonthlyCreditUsd,
   providerAccountModes,
   providerModeLabel,
   providerNativeProtocols,
@@ -4247,6 +4452,7 @@ import {
   type CnNativeApiProtocol,
   type CnProviderPlatform,
   type HeaderOverrideRow,
+  type OllamaCloudAccountMode,
   type OpenCodeAccountMode,
   type OpenCodeGoProtocolRule
 } from '@/components/account/credentialsBuilder'
@@ -4325,8 +4531,7 @@ const apiKeyHint = computed(() => {
 // Base URL / API Key 占位符：国产供应商随账号类型变化。
 const apiKeyBaseUrlPlaceholder = computed(() => {
   if (isMultiProtocolPlatform.value) {
-    const mode = form.platform === 'opencode_go' ? openCodeAccountMode.value : accountMode.value
-    return defaultCNBaseUrl(form.platform, mode, apiProtocol.value) || 'https://api.example.com'
+    return defaultCNBaseUrl(form.platform, currentOpenCodeOrCNMode(), apiProtocol.value) || 'https://api.example.com'
   }
   switch (form.platform) {
     case 'openai':
@@ -4379,14 +4584,8 @@ const emit = defineEmits<{
 }>()
 
 const appStore = useAppStore()
-const authStore = useAuthStore()
-const excelBPSConfig = ref(readExcelBPSConfig())
-const openaiBPSOAuth = ref(false)
-const isOpenAIBPSOAuth = computed(() => form.platform === 'openai' && accountCategory.value === 'oauth-based' && openaiBPSOAuth.value)
-const selectOpenAIOAuth = (excel: boolean) => {
+const selectOpenAIOAuth = () => {
   accountCategory.value = 'oauth-based'
-  openaiBPSOAuth.value = excel
-  if (excel) excelBPSConfig.value.enabled = true
   openaiOAuth.resetState()
   oauthFlowRef.value?.reset()
 }
@@ -4474,6 +4673,10 @@ watch(upstreamBillingAutoProbeEnabled, (enabled) => {
 // 多协议供应商（国产厂商与走通用表单的供应商）的接入模式；OpenCode 用 openCodeAccountMode。
 const accountMode = ref<string>('payg')
 const openCodeAccountMode = ref<OpenCodeAccountMode>('zen')
+// Ollama Cloud 双额度模式：legacy（5h/7d 滚动窗口）/ credits（月度美元信用池）。
+const ollamaAccountMode = ref<OllamaCloudAccountMode>('ollama_legacy')
+// credits 模式的月度信用额度录入（USD）；提交时解析，仅 credits 模式写入凭据。
+const ollamaMonthlyCreditUsdInput = ref('60')
 // API 协议决定转发端点与格式：cc=现有转换链，anthropic=原生直通（Claude Code），
 // responses=deepseek / kimi 原生 Responses 端点（Codex）。与账号类型正交。
 const apiProtocol = ref<CnApiProtocol>('adaptive')
@@ -4491,18 +4694,46 @@ const adaptiveBaseUrls = ref<Record<CnNativeApiProtocol, string>>({
 const isCNPlatform = computed(() => isCNProviderPlatform(form.platform))
 const isOpenCodeGoPlatform = computed(() => form.platform === 'opencode_go')
 const isMultiProtocolPlatform = computed(() => isMultiProtocolApiKeyPlatform(form.platform))
+// 有专属界面的多协议供应商：国产厂商、OpenCode 与 Ollama Cloud（双额度模式 + 月度信用额度）。
+function hasDedicatedMultiProtocolForm(platform: string): boolean {
+  return isCNProviderPlatform(platform) || platform === 'opencode_go' || platform === 'ollama_cloud'
+}
 // 前端没有专属界面、走通用表单的多协议供应商：模式、协议、默认端点
 // 与分流规则全部来自平台清单中的 profile。
 const isGenericMultiProtocolPlatform = computed(
-  () => isMultiProtocolPlatform.value && !isCNPlatform.value && !isOpenCodeGoPlatform.value
+  () => isMultiProtocolPlatform.value && !hasDedicatedMultiProtocolForm(form.platform)
 )
 const extraMultiProtocolPlatforms = computed(() =>
-  listPlatforms().filter(spec => !!spec.multi_protocol && !isCNProviderPlatform(spec.id) && spec.id !== 'opencode_go')
+  listPlatforms().filter(spec => !!spec.multi_protocol && !hasDedicatedMultiProtocolForm(spec.id))
+)
+// 账号级自动停调阈值覆盖（创建时可选）：写入 credentials.account_scheduling_threshold。
+// 仅对后端白名单平台显示；关闭/留空 = 跟随系统平台阈值。
+const ACCOUNT_SCHEDULING_THRESHOLD_CREDENTIAL_KEY = 'account_scheduling_threshold'
+const createSchedulingThresholdOverrideEnabled = ref(false)
+const createSchedulingThresholdOverrideValue = ref(100)
+// handleSubmit 中走到通用 apikey 创建分支的条件：其余分支（OAuth 流程、Bedrock、
+// Antigravity upstream、service_account）都会先行返回，不会写入阈值。
+const submitsViaGenericApiKeyPath = computed(
+  () =>
+    !isOAuthFlow.value &&
+    !(form.platform === 'anthropic' && accountCategory.value === 'bedrock') &&
+    !(form.platform === 'antigravity' && antigravityAccountType.value === 'upstream') &&
+    !(
+      (form.platform === 'gemini' || form.platform === 'anthropic') &&
+      accountCategory.value === 'service_account'
+    )
+)
+const supportsCreateSchedulingThresholdOverride = computed(
+  () =>
+    (SCHEDULING_THRESHOLD_PLATFORMS as readonly string[]).includes(form.platform) &&
+    submitsViaGenericApiKeyPath.value &&
+    !(form.platform === 'ollama_cloud' && ollamaAccountMode.value === 'ollama_credits')
 )
 const genericAccountModes = computed(() => providerAccountModes(form.platform))
 // 按模型分流的供应商（OpenCode 等）：adaptive 账号携带 protocol_rules。
 const routesByModel = computed(() => providerRoutesByModel(form.platform))
 function currentOpenCodeOrCNMode(): string {
+  if (form.platform === 'ollama_cloud') return ollamaAccountMode.value
   return isOpenCodeGoPlatform.value ? openCodeAccountMode.value : accountMode.value
 }
 // CnBaseUrlPresets 的 platform prop 是平台字面量联合类型，模板里不能写
@@ -4553,6 +4784,8 @@ const cnAccentActiveClass = computed(() => {
       return 'border-rose-500 bg-rose-50 dark:bg-rose-900/20'
     case 'opencode_go':
       return 'border-amber-500 bg-amber-50 dark:bg-amber-900/20'
+    case 'ollama_cloud':
+      return 'border-stone-500 bg-stone-50 dark:bg-stone-900/20'
     default:
       return 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
   }
@@ -4569,6 +4802,8 @@ const cnAccentIconClass = computed(() => {
       return 'bg-rose-500 text-white'
     case 'opencode_go':
       return 'bg-amber-500 text-white'
+    case 'ollama_cloud':
+      return 'bg-stone-500 text-white'
     default:
       return 'bg-primary-500 text-white'
   }
@@ -4601,6 +4836,19 @@ function selectTypeSafePlatform() {
   accountCategory.value = 'apikey'
   apiKeyBaseUrl.value = 'https://api.typesafe.ai'
   allowedModels.value = ['jev-latest']
+}
+// 切换到 Ollama Cloud：强制 apikey 类型，账号模式回落 legacy，协议回落 adaptive，
+// 端点重置为平台默认（两种额度模式共用端点）。
+function selectOllamaCloudPlatform() {
+  form.platform = 'ollama_cloud'
+  form.type = 'apikey'
+  accountCategory.value = 'apikey'
+  apiProtocol.value = 'adaptive'
+  ollamaAccountMode.value = 'ollama_legacy'
+  apiKeyBaseUrl.value = defaultCNBaseUrl('ollama_cloud', ollamaAccountMode.value, 'adaptive')
+  resetAdaptiveBaseUrls('ollama_cloud', ollamaAccountMode.value)
+  modelRestrictionMode.value = 'whitelist'
+  allowedModels.value = [...getModelsByPlatform('ollama_cloud')]
 }
 function selectGenericMultiProtocolPlatform(platform: string) {
   form.platform = platform
@@ -4792,6 +5040,13 @@ const openaiPassthroughModelFilterEnabled = ref(false)
 // OpenAI Codex namespace 工具摊平兼容开关（仅 OAuth），缺省关闭即原样保留
 const openaiFlattenNamespacesEnabled = ref(false)
 const openAILongContextBillingEnabled = ref(false)
+const openAIIgnoreDefaultServiceTierDowngradeEnabled = ref(false)
+watch(apiKeyBaseUrl, () => {
+  openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
+}, { flush: 'sync' })
+const ignoreDefaultTierDowngrade = computed<boolean>(() =>
+  isCustomOpenAIBaseUrl(apiKeyBaseUrl.value) && openAIIgnoreDefaultServiceTierDowngradeEnabled.value
+)
 const openAILongContextBillingTouched = ref(false)
 const openAICompactMode = ref<OpenAICompactMode>('auto')
 const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
@@ -4803,6 +5058,7 @@ const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF
 const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const codexCLIOnlyEnabled = ref(false)
 const codexCLIOnlyAppServerEnabled = ref(false)
+const codexRequestCompressionEnabled = ref(false)
 type CodexFingerprintMode = 'off' | 'device' | 'session' | 'full'
 const codexFingerprintMode = ref<CodexFingerprintMode>('off')
 const codexFingerprintModeOptions = computed(() => [
@@ -5128,7 +5384,7 @@ const form = reactive({
 
 // OAuth 验证只能使用一个出口；多代理模式使用池中第一个代理认证，
 // 账号保存后实际请求仍按整个代理池调度。
-const allowManagedIPv6 = computed(() => form.platform === 'openai' && form.type === 'oauth' && accountCategory.value === 'oauth-based' && !isOpenAIBPSOAuth.value && !excelBPSConfig.value.enabled && !excelBPSConfig.value.recoveryPending && oauthFlowRef.value?.inputMethod !== 'agent_identity')
+const allowManagedIPv6 = computed(() => form.platform === 'openai' && form.type === 'oauth' && accountCategory.value === 'oauth-based' && oauthFlowRef.value?.inputMethod !== 'agent_identity')
 watch(allowManagedIPv6, allowed => { if (!allowed && proxyMode.value === 'ovh_ipv6') proxyMode.value = '' })
 const authProxyID = computed(() =>
   proxyMode.value ? null : form.proxy_ids[0] ?? null
@@ -5236,11 +5492,9 @@ watch(
 watch(
   () => form.platform,
   (newPlatform) => {
-    openaiBPSOAuth.value = false
     // Reset base URL based on platform
     if (isMultiProtocolApiKeyPlatform(newPlatform)) {
-      const mode = newPlatform === 'opencode_go' ? openCodeAccountMode.value : accountMode.value
-      apiKeyBaseUrl.value = defaultCNBaseUrl(newPlatform, mode, apiProtocol.value)
+      apiKeyBaseUrl.value = defaultCNBaseUrl(newPlatform, currentOpenCodeOrCNMode(), apiProtocol.value)
     } else {
       apiKeyBaseUrl.value =
         (newPlatform === 'openai')
@@ -5262,6 +5516,12 @@ watch(
       // Grok 等平台会把模式切到映射；TypeSafe 只用白名单写入 jev-latest。
       modelRestrictionMode.value = 'whitelist'
       allowedModels.value = ['jev-latest']
+    }
+    if (newPlatform === 'ollama_cloud') {
+      // Ollama Cloud 后端保存期门禁拒绝空映射且无白名单的账号（防静默零计费），
+      // 默认预填平台已定价模型白名单，使默认建号路径直接满足保存期门禁。
+      modelRestrictionMode.value = 'whitelist'
+      allowedModels.value = [...getModelsByPlatform('ollama_cloud')]
     }
     // Antigravity: 默认使用映射模式并填充默认映射
     if (newPlatform === 'antigravity') {
@@ -5314,11 +5574,13 @@ watch(
       openaiPassthroughEnabled.value = false
       openaiPassthroughModelFilterEnabled.value = false
       openaiFlattenNamespacesEnabled.value = false
+      openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
       openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
       openaiOAuthResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
       openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
       codexCLIOnlyEnabled.value = false
       codexCLIOnlyAppServerEnabled.value = false
+      codexRequestCompressionEnabled.value = false
     }
     if (newPlatform !== 'anthropic') {
       anthropicPassthroughEnabled.value = false
@@ -5350,6 +5612,10 @@ watch(
     if (platform === 'openai' && category !== 'oauth-based') {
       codexCLIOnlyEnabled.value = false
       codexCLIOnlyAppServerEnabled.value = false
+      codexRequestCompressionEnabled.value = false
+    }
+    if (platform !== 'openai' || category !== 'apikey') {
+      openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
     }
     if (platform !== 'anthropic' || category !== 'apikey') {
       anthropicPassthroughEnabled.value = false
@@ -5444,16 +5710,16 @@ const addAntigravityPresetMapping = (from: string, to: string) => {
 }
 
 // Error code toggle helper
-const toggleErrorCode = (code: number) => {
+const toggleErrorCode = async (code: number) => {
   const index = selectedErrorCodes.value.indexOf(code)
   if (index === -1) {
     // Adding code - check for 429/529 warning
     if (code === 429) {
-      if (!confirm(t('admin.accounts.customErrorCodes429Warning'))) {
+      if (!(await requestConfirmation(t('admin.accounts.customErrorCodes429Warning')))) {
         return
       }
     } else if (code === 529) {
-      if (!confirm(t('admin.accounts.customErrorCodes529Warning'))) {
+      if (!(await requestConfirmation(t('admin.accounts.customErrorCodes529Warning')))) {
         return
       }
     }
@@ -5464,7 +5730,7 @@ const toggleErrorCode = (code: number) => {
 }
 
 // Add custom error code from input
-const addCustomErrorCode = () => {
+const addCustomErrorCode = async () => {
   const code = customErrorCodeInput.value
   if (code === null || code < 100 || code > 599) {
     appStore.showError(t('admin.accounts.invalidErrorCode'))
@@ -5476,11 +5742,11 @@ const addCustomErrorCode = () => {
   }
   // Check for 429/529 warning
   if (code === 429) {
-    if (!confirm(t('admin.accounts.customErrorCodes429Warning'))) {
+    if (!(await requestConfirmation(t('admin.accounts.customErrorCodes429Warning')))) {
       return
     }
   } else if (code === 529) {
-    if (!confirm(t('admin.accounts.customErrorCodes529Warning'))) {
+    if (!(await requestConfirmation(t('admin.accounts.customErrorCodes529Warning')))) {
       return
     }
   }
@@ -5718,8 +5984,6 @@ const submitCreateAccount = async (payload: CreateAccountRequest) => {
 
 // Methods
 const resetForm = () => {
-  openaiBPSOAuth.value = false
-  excelBPSConfig.value = readExcelBPSConfig()
   step.value = 1
   form.name = ''
   form.notes = ''
@@ -5739,6 +6003,8 @@ const resetForm = () => {
   addMethod.value = 'oauth'
   accountMode.value = 'payg'
   openCodeAccountMode.value = 'zen'
+  ollamaAccountMode.value = 'ollama_legacy'
+  ollamaMonthlyCreditUsdInput.value = '60'
   apiProtocol.value = 'adaptive'
   openCodeGoProtocolRules.value = cloneOpenCodeGoProtocolRules(defaultOpenCodeProtocolRules('zen'))
   adaptiveBaseUrls.value = { chat_completions: '', anthropic: '', responses: '' }
@@ -5747,6 +6013,8 @@ const resetForm = () => {
   upstreamRequestIdHeader.value = ''
   upstreamBillingAutoProbeEnabled.value = true
   upstreamGroupSyncEnabled.value = false
+  createSchedulingThresholdOverrideEnabled.value = false
+  createSchedulingThresholdOverrideValue.value = 100
   editQuotaLimit.value = null
   editQuotaDailyLimit.value = null
   editQuotaWeeklyLimit.value = null
@@ -5787,6 +6055,7 @@ const resetForm = () => {
   openaiFlattenNamespacesEnabled.value = false
   openAILongContextBillingEnabled.value = false
   openAILongContextBillingTouched.value = false
+  openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
   openAICompactMode.value = 'auto'
   openAIResponsesMode.value = 'auto'
   openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
@@ -5794,6 +6063,7 @@ const resetForm = () => {
   openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
   codexCLIOnlyEnabled.value = false
   codexCLIOnlyAppServerEnabled.value = false
+  codexRequestCompressionEnabled.value = false
   codexFingerprintMode.value = 'off'
   anthropicPassthroughEnabled.value = false
   anthropicAPIKeyAuthScheme.value = 'x_api_key'
@@ -5885,6 +6155,11 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
     delete extra.openai_responses_flatten_namespaces
   }
   extra.openai_long_context_billing_enabled = openAILongContextBillingEnabled.value
+  if (accountCategory.value === 'apikey' && ignoreDefaultTierDowngrade.value) {
+    extra[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY] = true
+  } else {
+    delete extra[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY]
+  }
 
   if (accountCategory.value === 'oauth-based' && codexCLIOnlyEnabled.value) {
     extra.codex_cli_only = true
@@ -5900,6 +6175,11 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
     extra.codex_cli_only_allow_app_server = true
   } else {
     delete extra.codex_cli_only_allow_app_server
+  }
+  if (accountCategory.value === 'oauth-based' && codexRequestCompressionEnabled.value) {
+    extra.codex_request_compression = true
+  } else {
+    delete extra.codex_request_compression
   }
   // 使用官方默认关闭；仅显式启用时保存指纹模式。
   if (codexFingerprintMode.value !== 'off') {
@@ -5929,8 +6209,7 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
   }
   applyOpenAIImageSizeTiersToExtra(extra, openAIImageSizeTiers.value)
 
-  const result = form.type === 'oauth' ? writeExcelBPSConfig(excelBPSConfig.value, extra) : extra
-  return Object.keys(result).length > 0 ? result : undefined
+  return Object.keys(extra).length > 0 ? extra : undefined
 }
 
 const buildOpenAICodexImportExtra = (): Record<string, unknown> | undefined => {
@@ -6061,19 +6340,6 @@ const handleVertexServiceAccountDrop = async (event: DragEvent) => {
 }
 
 const handleSubmit = async () => {
-  if ((excelBPSConfig.value.enabled || excelBPSConfig.value.recoveryPending) && excelBPSConfig.value.autoDisableOn403 && excelBPSConfig.value.autoRecoverOn403 && !validBPSRecoveryInterval(excelBPSConfig.value.recoveryIntervalMinutes)) {
-    appStore.showError(t('admin.accounts.openai.excelBPS403RecoveryIntervalInvalid'))
-    return
-  }
-  if (isOpenAIBPSOAuth.value && (!excelBPSConfig.value.enabled || (!excelBPSConfig.value.allModels && !excelBPSConfig.value.models.some(model => model.trim())))) {
-    appStore.showError(t('admin.accounts.oauth.openai.excelModelsRequired'))
-    return
-  }
-  if (form.platform === 'openai' && form.type === 'oauth'
-    && !hasValidExcelBPS403Target(excelBPSConfig.value, props.groups, !authStore.isSimpleMode)) {
-    appStore.showError(t('admin.accounts.openai.excelBPS403SelectTarget'))
-    return
-  }
   // For OAuth-based type, handle OAuth flow (goes to step 2)
   if (isOAuthFlow.value) {
     if (!isGrokSSOInputMethod.value && !form.name.trim()) {
@@ -6262,17 +6528,23 @@ const handleSubmit = async () => {
     credentials.tier_id = geminiTierAIStudio.value
   }
 
-  // 国产供应商：账号模式 + 协议 + 对应端点写入凭据；后端按 account_mode 路由
-  // 额度/余额探测，按 api_protocol 路由转发端点与格式。注意 CN apikey 走本函数
-  // 的通用路径（直接 doCreateAccount），不经过 createAccountAndFinish。
+  // 多协议 API Key 供应商：账号模式 + 协议 + 对应端点写入凭据；后端按 account_mode 路由
+  // 额度/余额探测，按 api_protocol 路由转发端点与格式。注意这些 apikey 平台走本函数的
+  // 通用路径（直接 doCreateAccount），不经过 createAccountAndFinish。
   if (isMultiProtocolApiKeyPlatform(form.platform)) {
-    credentials.account_mode = form.platform === 'opencode_go' ? openCodeAccountMode.value : accountMode.value
+    credentials.account_mode = currentOpenCodeOrCNMode()
+    if (form.platform === 'ollama_cloud' && ollamaAccountMode.value === 'ollama_credits') {
+      // Ollama Cloud credits 模式需同时录入月度信用额度（USD）作为分母。
+      const monthlyCreditUsd = parseOllamaMonthlyCreditUsd(ollamaMonthlyCreditUsdInput.value)
+      if (monthlyCreditUsd === null) {
+        appStore.showError(t('admin.accounts.ollamaCloud.accountMode.monthlyCreditUsdInvalid'))
+        return
+      }
+      credentials.monthly_credit_usd = monthlyCreditUsd
+    }
     credentials.api_protocol = apiProtocol.value
     if (apiProtocol.value === 'adaptive') {
-      const defaults = defaultCNAdaptiveBaseUrls(
-        form.platform,
-        form.platform === 'opencode_go' ? openCodeAccountMode.value : accountMode.value
-      )
+      const defaults = defaultCNAdaptiveBaseUrls(form.platform, currentOpenCodeOrCNMode())
       const protocolBaseUrls: Record<string, string> = {}
       for (const item of cnAdaptiveProtocolOptions.value) {
         protocolBaseUrls[item.value] = (adaptiveBaseUrls.value[item.value] || defaults[item.value]).trim()
@@ -6294,6 +6566,17 @@ const handleSubmit = async () => {
     if (providerRoutesByModel(form.platform)) {
       applyOpenCodeGoProtocolRules(credentials, openCodeGoProtocolRules.value, 'create')
     }
+  }
+
+  // 账号级自动停调阈值覆盖：仅白名单平台、勾选且值在 1..99 时写入
+  // （100 = 禁用当前账号自动停调，不写则跟随系统平台阈值）。
+  if (
+    supportsCreateSchedulingThresholdOverride.value &&
+    createSchedulingThresholdOverrideEnabled.value
+  ) {
+    const numeric = Math.trunc(Number(createSchedulingThresholdOverrideValue.value) || 100)
+    const clamped = Math.min(100, Math.max(1, numeric))
+    credentials[ACCOUNT_SCHEDULING_THRESHOLD_CREDENTIAL_KEY] = clamped
   }
 
   // Add model mapping if configured（OpenAI 开启自动透传时不应用）
@@ -6376,7 +6659,7 @@ const goBackToBasicInfo = () => {
 
 const handleGenerateUrl = async () => {
   if (form.platform === 'openai') {
-    await openaiOAuth.generateAuthUrl(authProxyID.value, undefined, isOpenAIBPSOAuth.value ? 'excel' : 'codex')
+    await openaiOAuth.generateAuthUrl(authProxyID.value)
   } else if (form.platform === 'gemini') {
     await geminiOAuth.generateAuthUrl(
       authProxyID.value,
@@ -6792,9 +7075,6 @@ const handleOpenAIExchange = async (authCode: string) => {
       authProxyID.value
     )
     if (!tokenInfo) return
-    if (isOpenAIBPSOAuth.value && tokenInfo.client_id !== OPENAI_EXCEL_OAUTH_CLIENT_ID) {
-      throw new Error(t('admin.accounts.oauth.openai.excelSessionMismatch'))
-    }
 
     const credentials = oauthClient.buildCredentials(tokenInfo)
     const oauthExtra = oauthClient.buildExtraInfo(tokenInfo) as Record<string, unknown> | undefined
@@ -7153,7 +7433,7 @@ const handleOpenAIBatchRT = async (refreshTokenInput: string, clientId?: string)
 }
 
 // 手动输入 RT（Codex CLI client_id，默认）
-const handleOpenAIValidateRT = (rt: string) => handleOpenAIBatchRT(rt, isOpenAIBPSOAuth.value ? OPENAI_EXCEL_OAUTH_CLIENT_ID : undefined)
+const handleOpenAIValidateRT = (rt: string) => handleOpenAIBatchRT(rt)
 
 // 手动输入 Mobile RT
 const handleOpenAIValidateMobileRT = (rt: string) => handleOpenAIBatchRT(rt, OPENAI_MOBILE_RT_CLIENT_ID)
@@ -7200,14 +7480,13 @@ const handleAntigravityValidateRT = async (refreshTokenInput: string) => {
         // Generate account name with index for batch
         const accountName = refreshTokens.length > 1 ? `${form.name} #${i + 1}` : form.name
 
-        // Note: Antigravity doesn't have buildExtraInfo, so we pass empty extra or rely on credentials
         const createPayload = withAntigravityConfirmFlag({
           name: accountName,
           notes: form.notes,
           platform: 'antigravity',
           type: 'oauth',
           credentials,
-          extra: withUpstreamRequestIdHeader({}),
+          extra: withUpstreamRequestIdHeader(buildAntigravityExtra()),
           ...accountProxyPayload(proxyMode.value, form.proxy_ids),
           concurrency: form.concurrency,
           load_factor: form.load_factor ?? undefined,

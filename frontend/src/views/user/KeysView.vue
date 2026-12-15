@@ -168,13 +168,13 @@
           </template>
 
           <template #cell-group="{ row }">
-            <div class="flex min-w-[260px] flex-col gap-1.5 py-1">
+            <div class="flex min-w-0 sm:min-w-[260px] flex-col gap-1.5 py-1">
               <div class="group/dropdown relative">
                 <button
                   :ref="(el) => setGroupButtonRef(row.id, 'primary', el)"
                   :data-test="`primary-group-trigger-${row.id}`"
                   @click="openGroupSelector(row, 'primary')"
-                  class="-mx-2 -my-1 flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 transition-all duration-200 hover:bg-gray-100 dark:hover:bg-dark-700"
+                  class="-mx-2 -my-1 flex max-w-full cursor-pointer flex-wrap items-center gap-1.5 rounded-lg sm:max-w-none sm:flex-nowrap sm:gap-2 px-2 py-1 transition-all duration-200 hover:bg-gray-100 dark:hover:bg-dark-700"
                   :title="t('keys.clickToChangeGroup')"
                 >
                   <GroupBadge
@@ -183,7 +183,7 @@
                     :platform="row.group.platform"
                     :subscription-type="row.group.subscription_type"
                     :rate-multiplier="row.group.rate_multiplier"
-                    :user-rate-multiplier="userGroupRates[row.group.id]"
+                    :user-group-price="userGroupPrices[row.group.id]"
                     :peak-rate-enabled="row.group.peak_rate_enabled"
                     :peak-start="row.group.peak_start"
                     :peak-end="row.group.peak_end"
@@ -211,6 +211,14 @@
                     />
                   </svg>
                 </button>
+                <GroupChannelStatus
+                  v-if="groupChannelStatusEnabled && row.group_id"
+                  compact
+                  class="mt-1.5 w-fit"
+                  :outcomes="groupChannelOutcomes[row.group_id]"
+                  :loading="groupChannelLoading"
+                  :unavailable="groupChannelUnavailable"
+                />
               </div>
 
               <div class="group/dropdown relative">
@@ -219,7 +227,7 @@
                   :data-test="`fallback-group-trigger-${row.id}`"
                   :disabled="!row.group_id"
                   @click="openGroupSelector(row, 'fallback')"
-                  class="-mx-2 flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 transition-all duration-200 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-dark-700"
+                  class="-mx-2 flex max-w-full cursor-pointer flex-wrap items-center gap-1.5 rounded-lg sm:max-w-none sm:flex-nowrap sm:gap-2 px-2 py-1 transition-all duration-200 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-dark-700"
                   :title="t('keys.clickToChangeFallbackGroup')"
                 >
                   <span
@@ -233,9 +241,7 @@
                     :platform="row.fallback_group.platform"
                     :subscription-type="row.fallback_group.subscription_type"
                     :rate-multiplier="row.fallback_group.rate_multiplier"
-                    :user-rate-multiplier="
-                      userGroupRates[row.fallback_group.id]
-                    "
+                    :user-group-price="userGroupPrices[row.fallback_group.id]"
                     :peak-rate-enabled="row.fallback_group.peak_rate_enabled"
                     :peak-start="row.fallback_group.peak_start"
                     :peak-end="row.fallback_group.peak_end"
@@ -269,6 +275,14 @@
                     />
                   </svg>
                 </button>
+                <GroupChannelStatus
+                  v-if="groupChannelStatusEnabled && row.fallback_group_id"
+                  compact
+                  class="w-fit"
+                  :outcomes="groupChannelOutcomes[row.fallback_group_id]"
+                  :loading="groupChannelLoading"
+                  :unavailable="groupChannelUnavailable"
+                />
               </div>
             </div>
           </template>
@@ -293,25 +307,27 @@
                   >{{ t("keys.today") }}:</span
                 >
                 <span
-                  v-if="usageLoading && !usageStats[row.id]"
+                  v-if="usageLoading"
                   data-test="usage-pending"
                   class="inline-block h-3 w-14 animate-pulse rounded bg-gray-200 dark:bg-dark-600"
                 />
-                <span v-else class="font-medium text-gray-900 dark:text-white">
-                  ${{ (usageStats[row.id]?.today_actual_cost ?? 0).toFixed(4) }}
+                <span v-else-if="usageStats[row.id]" class="font-medium text-gray-900 dark:text-white">
+                  ${{ usageStats[row.id].today_actual_cost.toFixed(4) }}
                 </span>
+                <span v-else :title="t('usage.statsUnavailable')">—</span>
               </div>
               <div class="mt-0.5 flex items-center gap-1.5">
                 <span class="text-gray-500 dark:text-gray-400"
                   >{{ t("keys.total") }}:</span
                 >
                 <span
-                  v-if="usageLoading && !usageStats[row.id]"
+                  v-if="usageLoading"
                   class="inline-block h-3 w-14 animate-pulse rounded bg-gray-200 dark:bg-dark-600"
                 />
-                <span v-else class="font-medium text-gray-900 dark:text-white">
-                  ${{ (usageStats[row.id]?.total_actual_cost ?? 0).toFixed(4) }}
+                <span v-else-if="usageStats[row.id]" class="font-medium text-gray-900 dark:text-white">
+                  ${{ usageStats[row.id].total_actual_cost.toFixed(4) }}
                 </span>
+                <span v-else :title="t('usage.statsUnavailable')">—</span>
               </div>
               <!-- Quota progress (if quota is set) -->
               <div v-if="row.quota > 0" class="mt-1.5">
@@ -702,6 +718,7 @@
             :aria-label="t('keys.groupLabel')"
             v-model="formData.group_id"
             :options="formGroupOptions"
+            match-trigger-width
             :placeholder="t('keys.selectGroup')"
             :empty-text="t('common.noGroupsAvailable')"
             :searchable="true"
@@ -718,9 +735,7 @@
                   (option as unknown as GroupOption).subscriptionType
                 "
                 :rate-multiplier="(option as unknown as GroupOption).rate"
-                :user-rate-multiplier="
-                  (option as unknown as GroupOption).userRate
-                "
+                :user-group-price="(option as unknown as GroupOption).userPrice"
                 :peak-rate-enabled="
                   (option as unknown as GroupOption).peakRateEnabled
                 "
@@ -736,15 +751,14 @@
             </template>
             <template #option="{ option, selected }">
               <GroupOptionItem
+                compact
                 :name="(option as unknown as GroupOption).label"
                 :platform="(option as unknown as GroupOption).platform"
                 :subscription-type="
                   (option as unknown as GroupOption).subscriptionType
                 "
                 :rate-multiplier="(option as unknown as GroupOption).rate"
-                :user-rate-multiplier="
-                  (option as unknown as GroupOption).userRate
-                "
+                :user-group-price="(option as unknown as GroupOption).userPrice"
                 :peak-rate-enabled="
                   (option as unknown as GroupOption).peakRateEnabled
                 "
@@ -758,8 +772,7 @@
               >
                 <template v-if="groupChannelStatusEnabled" #status>
                   <GroupChannelStatus
-                    :rows="groupChannelRows((option as unknown as GroupOption).value, (option as unknown as GroupOption).platform)"
-                    :coverage="groupChannelCoverage"
+                    :outcomes="groupChannelOutcomes[(option as unknown as GroupOption).value]"
                     :loading="groupChannelLoading"
                     :unavailable="groupChannelUnavailable"
                   />
@@ -774,6 +787,7 @@
           <Select
             v-model="formData.fallback_group_id"
             :options="fallbackGroupOptions"
+            match-trigger-width
             :placeholder="t('keys.noFallbackGroup')"
             :searchable="true"
             :search-placeholder="t('keys.searchGroup')"
@@ -791,9 +805,7 @@
                   (option as unknown as GroupOption).subscriptionType
                 "
                 :rate-multiplier="(option as unknown as GroupOption).rate"
-                :user-rate-multiplier="
-                  (option as unknown as GroupOption).userRate
-                "
+                :user-group-price="(option as unknown as GroupOption).userPrice"
                 :peak-rate-enabled="
                   (option as unknown as GroupOption).peakRateEnabled
                 "
@@ -809,6 +821,7 @@
             </template>
             <template #option="{ option, selected }">
               <GroupOptionItem
+                compact
                 v-if="(option as unknown as GroupOption).value !== null"
                 :name="(option as unknown as GroupOption).label"
                 :platform="(option as unknown as GroupOption).platform"
@@ -816,9 +829,7 @@
                   (option as unknown as GroupOption).subscriptionType
                 "
                 :rate-multiplier="(option as unknown as GroupOption).rate"
-                :user-rate-multiplier="
-                  (option as unknown as GroupOption).userRate
-                "
+                :user-group-price="(option as unknown as GroupOption).userPrice"
                 :peak-rate-enabled="
                   (option as unknown as GroupOption).peakRateEnabled
                 "
@@ -832,8 +843,7 @@
               >
                 <template v-if="groupChannelStatusEnabled" #status>
                   <GroupChannelStatus
-                    :rows="groupChannelRows((option as unknown as GroupOption).value, (option as unknown as GroupOption).platform)"
-                    :coverage="groupChannelCoverage"
+                    :outcomes="groupChannelOutcomes[(option as unknown as GroupOption).value]"
                     :loading="groupChannelLoading"
                     :unavailable="groupChannelUnavailable"
                   />
@@ -1525,48 +1535,31 @@
       @close="closeUseKeyModal"
     />
 
-    <!-- CCS Client Selection Dialog for Antigravity -->
+    <!-- CC Switch import options -->
     <BaseDialog
-      :show="showCcsClientSelect"
-      :title="t('keys.ccsClientSelect.title')"
+      :show="pendingCcsRow !== null"
+      :title="t(selectingCodexTransport ? 'keys.ccsClientSelect.transportTitle' : 'keys.ccsClientSelect.title')"
       width="narrow"
       @close="closeCcsClientSelect"
     >
       <div class="space-y-4">
-        <p class="text-sm text-gray-600 dark:text-gray-400">
-          {{ t("keys.ccsClientSelect.description") }}
+        <p v-if="!selectingCodexTransport" class="text-sm text-gray-600 dark:text-gray-400">
+          {{ t('keys.ccsClientSelect.description') }}
         </p>
         <div class="grid grid-cols-2 gap-3">
           <button
-            @click="handleCcsClientSelect('claude')"
+            v-for="option in ccsClientOptions"
+            :key="option.clientType"
+            type="button"
+            @click="handleCcsClientSelect(option.clientType)"
             class="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-gray-200 dark:border-dark-600 hover:border-primary-500 dark:hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
           >
-            <Icon
-              name="terminal"
-              size="xl"
-              class="text-gray-600 dark:text-gray-400"
-            />
+            <Icon :name="option.icon" size="xl" class="text-gray-600 dark:text-gray-400" />
             <span class="font-medium text-gray-900 dark:text-white">{{
-              t("keys.ccsClientSelect.claudeCode")
+              t(`keys.ccsClientSelect.${option.label}`)
             }}</span>
             <span class="text-xs text-gray-500 dark:text-gray-400">{{
-              t("keys.ccsClientSelect.claudeCodeDesc")
-            }}</span>
-          </button>
-          <button
-            @click="handleCcsClientSelect('gemini')"
-            class="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-gray-200 dark:border-dark-600 hover:border-primary-500 dark:hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-all"
-          >
-            <Icon
-              name="sparkles"
-              size="xl"
-              class="text-gray-600 dark:text-gray-400"
-            />
-            <span class="font-medium text-gray-900 dark:text-white">{{
-              t("keys.ccsClientSelect.geminiCli")
-            }}</span>
-            <span class="text-xs text-gray-500 dark:text-gray-400">{{
-              t("keys.ccsClientSelect.geminiCliDesc")
+              t(`keys.ccsClientSelect.${option.label}Desc`)
             }}</span>
           </button>
         </div>
@@ -1586,7 +1579,7 @@
         v-if="groupSelectorKeyId !== null && dropdownPosition"
         ref="dropdownRef"
         data-test="key-group-dropdown"
-        class="animate-in fade-in slide-in-from-top-2 fixed z-[100000020] flex max-h-[calc(100vh-16px)] w-[480px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-xl bg-white shadow-lg ring-1 ring-black/5 duration-200 dark:bg-dark-800 dark:ring-white/10"
+        class="animate-in fade-in slide-in-from-top-2 fixed z-[100000020] flex max-h-[calc(100vh-16px)] w-[400px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-xl bg-white shadow-lg ring-1 ring-black/5 duration-200 dark:bg-dark-800 dark:ring-white/10"
         style="pointer-events: auto !important"
         :style="{
           top:
@@ -1674,11 +1667,12 @@
             :title="option.description || undefined"
           >
             <GroupOptionItem
+              compact
               :name="option.label"
               :platform="option.platform"
               :subscription-type="option.subscriptionType"
               :rate-multiplier="option.rate"
-              :user-rate-multiplier="option.userRate"
+              :user-group-price="option.userPrice"
               :peak-rate-enabled="option.peakRateEnabled"
               :peak-start="option.peakStart"
               :peak-end="option.peakEnd"
@@ -1688,8 +1682,7 @@
             >
               <template v-if="groupChannelStatusEnabled" #status>
                 <GroupChannelStatus
-                  :rows="groupChannelRows(option.value, option.platform)"
-                  :coverage="groupChannelCoverage"
+                  :outcomes="groupChannelOutcomes[option.value]"
                   :loading="groupChannelLoading"
                   :unavailable="groupChannelUnavailable"
                 />
@@ -1755,6 +1748,7 @@ import type {
   UpdateApiKeyRequest,
 } from "@/types";
 import type { Column } from "@/components/common/types";
+import type { UserGroupPrice } from "@/api/groups";
 import type { BatchApiKeyUsageStats } from "@/api/usage";
 import { formatDateTime } from "@/utils/format";
 import TotpStepUpDialog from "@/components/auth/TotpStepUpDialog.vue";
@@ -1783,7 +1777,7 @@ interface GroupOption {
   label: string;
   description: string | null;
   rate: number;
-  userRate: number | null;
+  userPrice?: UserGroupPrice;
   peakRateEnabled: boolean;
   peakStart: string;
   peakEnd: string;
@@ -1945,7 +1939,7 @@ const now = ref(new Date());
 let resetTimer: ReturnType<typeof setInterval> | null = null;
 const usageStats = ref<Record<string, BatchApiKeyUsageStats>>({});
 const usageLoading = ref(false);
-const userGroupRates = ref<Record<number, number>>({});
+const userGroupPrices = ref<Record<number, UserGroupPrice>>({});
 
 const pagination = ref({
   page: 1,
@@ -1972,7 +1966,6 @@ const closeOneTimeKey = () => {
   selectedKey.value = null;
   pendingCcsRow.value = null;
   showUseKeyModal.value = false;
-  showCcsClientSelect.value = false;
   copiedKeyId.value = null;
 };
 const regenerateKey = async () => {
@@ -1996,7 +1989,6 @@ const showDeleteDialog = ref(false);
 const showResetQuotaDialog = ref(false);
 const showResetRateLimitDialog = ref(false);
 const showUseKeyModal = ref(false);
-const showCcsClientSelect = ref(false);
 const showColumnDropdown = ref(false);
 const pendingCcsRow = ref<ApiKey | null>(null);
 const selectedKey = ref<ApiKey | null>(null);
@@ -2012,17 +2004,19 @@ const groupChannelStatusEnabled = computed(() => {
   return settings?.channel_monitor_enabled !== false && settings?.channel_monitor_mode === "v2";
 });
 const {
-  coverage: groupChannelCoverage,
+  outcomes: groupChannelOutcomes,
   loading: groupChannelLoading,
   unavailable: groupChannelUnavailable,
-  rowsForGroup: groupChannelRows,
 } = useGroupChannelStatus({
   enabled: groupChannelStatusEnabled,
-  active: computed(() => groupSelectorKeyId.value !== null ||
+  selectorOpen: computed(() => groupSelectorKeyId.value !== null ||
     ((showCreateModal.value || showEditModal.value) &&
       (formGroupSelectorOpen.value || fallbackGroupSelectorOpen.value))),
   userId: computed(() => authStore.user?.id ?? null),
   groupIds: computed(() => groups.value.map(group => group.id)),
+  visibleGroupIds: computed(() => isColumnVisible("group")
+    ? apiKeys.value.flatMap(key => [key.group_id, key.fallback_group_id].filter((id): id is number => id != null))
+    : []),
 });
 watch([showCreateModal, showEditModal], () => {
   formGroupSelectorOpen.value = false;
@@ -2037,6 +2031,16 @@ const dropdownPosition = ref<{
 } | null>(null);
 const groupButtonRefs = ref<Map<string, HTMLElement>>(new Map());
 let abortController: AbortController | null = null;
+const selectingCodexTransport = computed(() => pendingCcsRow.value?.group?.platform === 'openai')
+const ccsClientOptions = computed(() => selectingCodexTransport.value
+  ? [
+      { clientType: 'codex-http', icon: 'terminal', label: 'codexHttp' },
+      { clientType: 'codex-websocket', icon: 'terminal', label: 'codexWebSocket' }
+    ] as const
+  : [
+      { clientType: 'claude', icon: 'terminal', label: 'claudeCode' },
+      { clientType: 'gemini', icon: 'sparkles', label: 'geminiCli' }
+    ] as const)
 
 // Get the currently selected key for group change
 const selectedKeyForGroup = computed(() => {
@@ -2159,7 +2163,7 @@ const groupOptions = computed(() =>
       label: group.name,
       description: group.description,
       rate: group.rate_multiplier,
-      userRate: userGroupRates.value[group.id] ?? null,
+      userPrice: userGroupPrices.value[group.id],
       peakRateEnabled: group.peak_rate_enabled,
       peakStart: group.peak_start,
       peakEnd: group.peak_end,
@@ -2322,6 +2326,7 @@ const loadApiKeys = async () => {
   abortController = controller;
   const { signal } = controller;
   loading.value = true;
+  usageStats.value = {};
   usageLoading.value = false;
   try {
     // Build filters
@@ -2393,9 +2398,9 @@ const loadGroups = async () => {
   }
 };
 
-const loadUserGroupRates = async () => {
+const loadUserGroupPrices = async () => {
   try {
-    userGroupRates.value = await userGroupsAPI.getUserGroupRates();
+    userGroupPrices.value = await userGroupsAPI.getUserGroupPrices();
   } catch (error) {
     console.error("Failed to load user group rates:", error);
   }
@@ -2512,7 +2517,7 @@ const openGroupSelector = (key: ApiKey, target: GroupSelectorTarget) => {
     if (buttonEl) {
       const rect = buttonEl.getBoundingClientRect();
       const dropdownEstHeight = target === "primary" ? 560 : 400;
-      const dropdownEstWidth = Math.min(480, window.innerWidth - 16);
+      const dropdownEstWidth = Math.min(400, window.innerWidth - 16);
       const spaceBelow = window.innerHeight - rect.bottom;
       const spaceAbove = rect.top;
       // 夹取 left，避免窄屏下浮层超出视口右缘
@@ -2884,10 +2889,8 @@ const resetRateLimitUsage = async () => {
 const importToCcswitch = (row: ApiKey) => {
   const platform = row.group?.platform || "anthropic";
 
-  // For antigravity platform, show client selection dialog
-  if (platform === "antigravity") {
+  if (platform === "antigravity" || platform === "openai") {
     pendingCcsRow.value = row;
-    showCcsClientSelect.value = true;
     return;
   }
 
@@ -2929,12 +2932,10 @@ const handleCcsClientSelect = (clientType: CcSwitchClientType) => {
   if (pendingCcsRow.value) {
     executeCcsImport(pendingCcsRow.value, clientType);
   }
-  showCcsClientSelect.value = false;
   pendingCcsRow.value = null;
 };
 
 const closeCcsClientSelect = () => {
-  showCcsClientSelect.value = false;
   pendingCcsRow.value = null;
 };
 
@@ -2954,7 +2955,7 @@ onMounted(() => {
   loadSavedColumns();
   loadApiKeys();
   loadGroups();
-  loadUserGroupRates();
+  loadUserGroupPrices();
   loadPublicSettings();
   document.addEventListener("click", closeGroupSelector);
   resetTimer = setInterval(() => {

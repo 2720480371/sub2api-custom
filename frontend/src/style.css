@@ -10,6 +10,7 @@
   html {
     @apply scroll-smooth antialiased;
     color-scheme: light;
+    scrollbar-gutter: stable;
   }
 
   .dark {
@@ -19,6 +20,10 @@
   body {
     @apply bg-gray-50 text-gray-900 dark:bg-dark-950 dark:text-gray-100;
     @apply min-h-screen;
+  }
+
+  :focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-primary-500 dark:outline-primary-400;
   }
 
   /* 自定义滚动条 - 仅针对 Firefox，避免 Chrome 取消 webkit 的全局定制 */
@@ -39,25 +44,28 @@
     }
   }
 
-  ::-webkit-scrollbar {
-    @apply h-2 w-2;
-  }
+  /* Let touch browsers overlay their native scrollbars without shifting fixed tabs. */
+  @media (min-width: 1024px), (hover: hover) {
+    ::-webkit-scrollbar {
+      @apply h-2 w-2;
+    }
 
-  ::-webkit-scrollbar-track {
-    @apply bg-transparent;
-  }
+    ::-webkit-scrollbar-track {
+      @apply bg-transparent;
+    }
 
-  ::-webkit-scrollbar-thumb {
-    @apply rounded-full bg-transparent;
-    transition: background-color 0.2s ease;
-  }
+    ::-webkit-scrollbar-thumb {
+      @apply rounded-full bg-transparent;
+      transition: background-color 0.2s ease;
+    }
 
-  *:hover::-webkit-scrollbar-thumb {
-    @apply bg-gray-300/50 dark:bg-dark-600/50;
-  }
+    *:hover::-webkit-scrollbar-thumb {
+      @apply bg-gray-300/50 dark:bg-dark-600/50;
+    }
 
-  *:hover::-webkit-scrollbar-thumb:hover {
-    @apply bg-gray-400 dark:bg-dark-500;
+    *:hover::-webkit-scrollbar-thumb:hover {
+      @apply bg-gray-400 dark:bg-dark-500;
+    }
   }
 
   /* 选中文本样式 */
@@ -69,28 +77,31 @@
 }
 
 @layer components {
+  .console-frame {
+    @apply w-full min-w-0;
+    padding-inline: var(--console-gutter, 1rem);
+  }
+
   /* ============ 按钮样式 ============ */
   .btn {
     @apply inline-flex items-center justify-center gap-2;
-    @apply rounded-xl px-4 py-2.5 text-sm font-medium;
+    @apply rounded-full px-4 py-2.5 text-sm font-medium;
     @apply transition-all duration-200 ease-out;
-    @apply focus:outline-none focus:ring-2 focus:ring-primary-500/50 focus:ring-offset-2;
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/50 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-dark-900;
     @apply disabled:transform-none disabled:cursor-not-allowed disabled:opacity-50;
     @apply active:scale-[0.98];
   }
 
   .btn-primary {
-    @apply bg-gradient-to-r from-primary-500 to-primary-600;
-    @apply text-white shadow-md shadow-primary-500/25;
-    @apply hover:from-primary-600 hover:to-primary-700 hover:shadow-lg hover:shadow-primary-500/30;
-    @apply dark:shadow-primary-500/20;
+    @apply bg-primary-500 text-white shadow-sm shadow-primary-500/15;
+    @apply hover:bg-primary-600 active:bg-primary-700 dark:shadow-none;
   }
 
   .btn-secondary {
     @apply bg-white dark:bg-dark-800;
     @apply text-gray-700 dark:text-gray-200;
     @apply border border-gray-200 dark:border-dark-600;
-    @apply shadow-sm hover:bg-gray-50 dark:hover:bg-dark-700;
+    @apply hover:bg-gray-50 dark:hover:bg-dark-700;
     @apply hover:border-gray-300 dark:hover:border-dark-500;
   }
 
@@ -100,23 +111,15 @@
   }
 
   .btn-danger {
-    @apply bg-gradient-to-r from-red-500 to-red-600;
-    @apply text-white shadow-md shadow-red-500/25;
-    @apply hover:from-red-600 hover:to-red-700 hover:shadow-lg hover:shadow-red-500/30;
+    @apply bg-red-600 text-white shadow-sm hover:bg-red-700 active:bg-red-800 dark:shadow-none;
   }
 
   .btn-success {
-    @apply bg-gradient-to-r from-emerald-500 to-emerald-600;
-    @apply text-white shadow-md shadow-emerald-500/25;
-    @apply hover:from-emerald-600 hover:to-emerald-700 hover:shadow-lg hover:shadow-emerald-500/30;
-    @apply dark:shadow-emerald-500/20;
+    @apply bg-emerald-600 text-white shadow-sm hover:bg-emerald-700 active:bg-emerald-800 dark:shadow-none;
   }
 
   .btn-warning {
-    @apply bg-gradient-to-r from-amber-500 to-amber-600;
-    @apply text-white shadow-md shadow-amber-500/25;
-    @apply hover:from-amber-600 hover:to-amber-700 hover:shadow-lg hover:shadow-amber-500/30;
-    @apply dark:shadow-amber-500/20;
+    @apply bg-amber-600 text-white shadow-sm hover:bg-amber-700 active:bg-amber-800 dark:shadow-none;
   }
 
   .btn-stripe {
@@ -148,24 +151,24 @@
   }
 
   .btn-sm {
-    @apply rounded-lg px-3 py-1.5 text-xs;
+    @apply rounded-full px-3 py-1.5 text-xs;
   }
 
   .btn-md {
-    @apply rounded-xl px-4 py-2 text-sm;
+    @apply rounded-full px-4 py-2 text-sm;
   }
 
   .btn-lg {
-    @apply rounded-2xl px-6 py-3 text-base;
+    @apply rounded-full px-6 py-3 text-base;
   }
 
   .btn-icon {
-    @apply rounded-xl p-2.5;
+    @apply rounded-full p-2.5;
   }
 
   /* ============ 输入框样式 ============ */
   .input {
-    @apply w-full rounded-xl px-4 py-2.5 text-sm;
+    @apply w-full min-w-0 rounded-xl px-4 py-2.5 text-sm;
     @apply bg-white dark:bg-dark-800;
     @apply border border-gray-200 dark:border-dark-600;
     @apply text-gray-900 dark:text-gray-100;
@@ -225,16 +228,71 @@
   }
 
   /* ============ 卡片样式 ============ */
+  .card,
+  .modal-surface {
+    @apply rounded-[1.125rem] border border-gray-200/70 bg-white sm:rounded-[1.375rem];
+    @apply dark:border-dark-700/70 dark:bg-dark-900;
+  }
+
   .card {
-    @apply bg-white dark:bg-dark-800/50;
-    @apply rounded-2xl;
-    @apply border border-gray-100 dark:border-dark-700/50;
-    @apply shadow-card;
-    @apply transition-all duration-300;
+    @apply shadow-card dark:shadow-none;
+    @apply transition-[border-color,box-shadow,transform] duration-200;
+  }
+
+  /* Shared console dashboard metrics */
+  .dashboard-metrics {
+    display: grid;
+    gap: clamp(0.625rem, 1.2vw, 1rem);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dashboard-metrics .metric-card {
+    min-width: 0;
+    padding: clamp(0.75rem, 1.45vw, 1.25rem);
+    min-height: 7.5rem;
+  }
+
+  .dashboard-metrics .metric-title {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+    @apply text-sm font-medium text-gray-600 dark:text-dark-300;
+  }
+
+  .dashboard-metrics .metric-content {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    overflow-wrap: anywhere;
+  }
+
+  .dashboard-metrics .metric-value {
+    font-size: clamp(1.25rem, 2.3vw, 1.875rem);
+    font-weight: 650;
+    letter-spacing: -0.035em;
+    line-height: 1.17;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .dashboard-metrics .metric-detail {
+    line-height: 1.45;
+  }
+
+  @media (max-width: 639px) {
+    .dashboard-metrics .metric-card {
+      min-height: 6rem;
+    }
+  }
+
+  @media (min-width: 768px) {
+    .dashboard-metrics {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
   }
 
   .card-hover {
-    @apply hover:-translate-y-0.5 hover:shadow-card-hover;
+    @apply motion-safe:hover:-translate-y-0.5 hover:shadow-card-hover;
     @apply hover:border-gray-200 dark:hover:border-dark-600;
   }
 
@@ -246,17 +304,15 @@
   }
 
   .card-header {
-    @apply border-b border-gray-100 dark:border-dark-700;
-    @apply px-6 py-4;
+    @apply border-b border-gray-100 px-4 py-4 dark:border-dark-700 sm:px-6;
   }
 
   .card-body {
-    @apply p-6;
+    @apply p-4 sm:p-6;
   }
 
   .card-footer {
-    @apply border-t border-gray-100 dark:border-dark-700;
-    @apply px-6 py-4;
+    @apply border-t border-gray-100 px-4 py-4 dark:border-dark-700 sm:px-6;
   }
 
   /* ============ 统计卡片 ============ */
@@ -288,7 +344,7 @@
   }
 
   .stat-value {
-    @apply text-2xl font-bold text-gray-900 dark:text-white truncate;
+    @apply truncate text-2xl font-semibold tracking-tight tabular-nums text-gray-900 dark:text-white;
   }
 
   .stat-label {
@@ -309,7 +365,7 @@
 
   /* ============ 表格样式 ============ */
   .table-container {
-    @apply overflow-x-auto rounded-xl border border-gray-200 dark:border-dark-700;
+    @apply overflow-x-auto rounded-2xl border border-gray-200 dark:border-dark-700;
   }
 
   .table {
@@ -319,7 +375,7 @@
   .table th {
     @apply px-4 py-3 text-left font-medium;
     @apply text-gray-600 dark:text-dark-300;
-    @apply bg-gray-50 dark:bg-dark-800/50;
+    @apply bg-gray-50/70 dark:bg-dark-800/60;
     @apply border-b border-gray-200 dark:border-dark-700;
   }
 
@@ -388,43 +444,53 @@
   }
 
   /* ============ 模态框 ============ */
+  .modal-overlay,
+  dialog.modal-surface::backdrop {
+    @apply bg-gray-950/35 backdrop-blur-sm dark:bg-black/60;
+  }
+
   .modal-overlay {
-    @apply fixed inset-0 z-50;
-    @apply bg-black/50 backdrop-blur-sm;
-    @apply flex items-center justify-center p-2 sm:p-4;
+    @apply fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6;
   }
 
   .modal-content {
-    @apply w-full;
-    @apply max-h-[95vh] sm:max-h-[90vh];
-    @apply bg-white dark:bg-dark-800;
-    @apply rounded-2xl shadow-2xl;
-    @apply border border-gray-200 dark:border-dark-700;
-    @apply flex flex-col;
+    @apply relative flex w-full min-w-0 flex-col shadow-2xl;
+    max-height: calc(100vh - 1.5rem);
+    max-height: min(94dvh, 100dvh - 1.5rem);
   }
 
   .modal-header {
-    @apply border-b border-gray-200 px-4 py-3 dark:border-dark-700;
-    @apply sm:px-6 sm:py-4;
-    @apply flex items-center justify-between;
-    @apply flex-shrink-0;
+    @apply flex shrink-0 items-center justify-between gap-3 border-b border-gray-100 px-4 py-3 dark:border-dark-700 sm:px-6 sm:py-4;
   }
 
   .modal-title {
-    @apply text-lg font-semibold text-gray-900 dark:text-white;
+    @apply min-w-0 overflow-y-auto text-lg font-semibold leading-6 tracking-tight text-gray-900 dark:text-white;
+    max-height: 25dvh;
+    overflow-wrap: anywhere;
+  }
+
+  .modal-close {
+    @apply -mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-600 transition-colors hover:bg-gray-200 hover:text-gray-900;
+    @apply dark:bg-dark-800 dark:text-dark-300 dark:hover:bg-dark-700 dark:hover:text-white;
+  }
+
+  @media (min-width: 640px) {
+    .modal-content {
+      max-height: calc(100vh - 3rem);
+      max-height: min(90dvh, 100dvh - 3rem);
+    }
   }
 
   .modal-body {
-    @apply px-4 py-3;
-    @apply sm:px-6 sm:py-4;
-    @apply flex-1 overflow-y-auto;
+    @apply min-h-0 min-w-0 flex-auto overflow-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5;
   }
 
   .modal-footer {
-    @apply border-t border-gray-200 px-4 py-3 dark:border-dark-700;
-    @apply sm:px-6 sm:py-4;
-    @apply flex items-center justify-end gap-3;
-    @apply flex-shrink-0;
+    @apply flex shrink-0 flex-wrap items-center justify-end gap-2.5 border-t border-gray-100 px-4 py-3 dark:border-dark-700 sm:px-6 sm:py-4;
+  }
+
+  .modal-footer > div {
+    @apply min-w-0 flex-wrap gap-y-2;
   }
 
   /* 防止body滚动的工具类 */
@@ -480,35 +546,6 @@
     }
   }
 
-  /* ============ Dialog ============ */
-  .dialog-overlay {
-    @apply fixed inset-0 z-50;
-    @apply bg-black/40 dark:bg-black/60;
-    @apply flex items-center justify-center p-4;
-  }
-
-  .dialog-container {
-    @apply flex w-full flex-col;
-    @apply max-h-[90vh];
-    @apply rounded-2xl bg-white dark:bg-dark-800;
-    @apply shadow-xl;
-  }
-
-  .dialog-header {
-    @apply border-b border-gray-100 px-6 py-4 dark:border-dark-700;
-    @apply flex items-center justify-between;
-  }
-
-  .dialog-body {
-    @apply overflow-y-auto px-6 py-4;
-  }
-
-  .dialog-footer {
-    @apply border-t border-gray-100 px-6 py-4 dark:border-dark-700;
-    @apply bg-gray-50/60 dark:bg-dark-900/40;
-    @apply flex items-center justify-end gap-3;
-  }
-
   /* ============ Toast 通知 ============ */
   .toast {
     @apply fixed right-4 top-4 z-[100];
@@ -536,64 +573,13 @@
     @apply border-l-primary-500;
   }
 
-  /* ============ 侧边栏 ============ */
-  .sidebar {
-    @apply fixed inset-y-0 left-0 z-40;
-    @apply w-64 bg-white dark:bg-dark-900;
-    @apply border-r border-gray-200 dark:border-dark-800;
-    @apply flex flex-col;
-    @apply transition-transform duration-300;
-    transition-property: width, transform;
-  }
-
-  .sidebar-header {
-    @apply h-16 px-6;
-    @apply flex items-center gap-3;
-    @apply border-b border-gray-100 dark:border-dark-800;
-    transition:
-      padding 0.2s ease,
-      gap 0.2s ease;
-  }
-
-  .sidebar-nav {
-    @apply flex-1 overflow-y-auto px-3 py-4;
-  }
-
-  .sidebar-link {
-    @apply flex items-center gap-3 rounded-xl py-2.5;
-    @apply overflow-hidden;
-    @apply text-sm font-medium;
-    @apply text-gray-600 dark:text-dark-300;
-    @apply transition-all duration-200;
-    @apply hover:bg-gray-100 dark:hover:bg-dark-800;
-    @apply hover:text-gray-900 dark:hover:text-white;
-    padding-left: 1.0625rem;
-    padding-right: 0.875rem;
-  }
-
-  .sidebar-link-active {
-    @apply bg-primary-50 dark:bg-primary-900/20;
-    @apply text-primary-600 dark:text-primary-400;
-    @apply hover:bg-primary-100 dark:hover:bg-primary-900/30;
-  }
-
-  .sidebar-section {
-    @apply mb-6;
-  }
-
-  .sidebar-section-title {
-    @apply mb-2 px-3;
-    @apply text-xs font-semibold uppercase tracking-wider;
-    @apply text-gray-400 dark:text-dark-500;
-  }
-
   /* ============ 页面头部 ============ */
   .page-header {
     @apply mb-6;
   }
 
   .page-title {
-    @apply text-2xl font-bold text-gray-900 dark:text-white;
+    @apply text-2xl font-semibold tracking-tight text-gray-900 dark:text-white;
   }
 
   .page-description {
@@ -637,11 +623,11 @@
   /* ============ 标签页 ============ */
   .tabs {
     @apply flex gap-1 p-1;
-    @apply rounded-xl bg-gray-100 dark:bg-dark-800;
+    @apply rounded-2xl bg-gray-100 dark:bg-dark-800;
   }
 
   .tab {
-    @apply rounded-lg px-4 py-2 text-sm font-medium;
+    @apply rounded-xl px-4 py-2 text-sm font-medium;
     @apply text-gray-600 dark:text-dark-400;
     @apply transition-all duration-200;
     @apply hover:text-gray-900 dark:hover:text-white;

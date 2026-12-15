@@ -1,53 +1,43 @@
 <template>
-  <div class="bg-gray-50 dark:bg-dark-950" :class="contained ? 'app-layout-contained h-dvh overflow-hidden' : 'min-h-screen'">
-    <!-- Background Decoration -->
-    <div class="pointer-events-none fixed inset-0 bg-mesh-gradient"></div>
-
-    <!-- Sidebar -->
-    <AppSidebar />
-
-    <!-- Main Content Area -->
-    <div
-      class="relative transition-all duration-300"
-      :class="[sidebarCollapsed ? 'lg:ml-[72px]' : 'lg:ml-64', contained ? 'flex h-full min-h-0 flex-col' : 'min-h-screen']"
+  <div
+    class="app-shell bg-gray-50 dark:bg-dark-950"
+    :class="[
+      contained ? 'app-layout-contained flex h-dvh flex-col overflow-hidden' : 'min-h-screen',
+      { 'sidebar-collapsed': appStore.sidebarCollapsed }
+    ]"
+  >
+    <AppHeader />
+    <main
+      class="console-frame console-main"
+      :class="{ 'min-h-0 flex-1 overflow-hidden': contained }"
     >
-      <!-- Header -->
-      <AppHeader :class="{ 'shrink-0': contained }" />
-
-      <!-- Main Content -->
-      <main class="p-4 md:p-6 lg:p-8" :class="{ 'min-h-0 flex-1 overflow-hidden': contained }">
-        <slot />
-      </main>
-    </div>
+      <slot />
+    </main>
   </div>
 </template>
 
 <script setup lang="ts">
 import '@/styles/onboarding.css'
-import { computed, onMounted } from 'vue'
-import { useAppStore } from '@/stores'
+import { onMounted } from 'vue'
+import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
+import { useAdminWorkspace } from '@/composables/useAdminWorkspace'
 import { useOnboardingTour } from '@/composables/useOnboardingTour'
 import { useOnboardingStore } from '@/stores/onboarding'
-import AppSidebar from './AppSidebar.vue'
 import AppHeader from './AppHeader.vue'
 
-// Opt in for pages whose panels own their scrolling, while keeping the
-// ordinary document layout for all other routes.
+// Contained pages own their scrolling, while other pages scroll with the document.
 withDefaults(defineProps<{ contained?: boolean }>(), { contained: false })
 
 const appStore = useAppStore()
 const authStore = useAuthStore()
-const sidebarCollapsed = computed(() => appStore.sidebarCollapsed)
-const isAdmin = computed(() => authStore.user?.role === 'admin')
-
+const isAdminWorkspace = useAdminWorkspace()
 const { replayTour } = useOnboardingTour({
-  storageKey: isAdmin.value ? 'admin_guide' : 'user_guide',
-  autoStart: true
+  storageKey: authStore.isAdmin ? 'admin_guide' : 'user_guide',
+  autoStart: isAdminWorkspace.value
 })
 
 const onboardingStore = useOnboardingStore()
-
 onMounted(() => {
   onboardingStore.setReplayCallback(replayTour)
 })
@@ -56,8 +46,51 @@ defineExpose({ replayTour })
 </script>
 
 <style scoped>
-/* Mobile browser chrome can make 100vh taller than the visible viewport.
-   Override the default body minimum only while a contained page is mounted. */
+.app-shell {
+  --console-gutter: 1rem;
+  --console-bar-height: 3.5rem;
+  --console-nav-height: 3.875rem;
+  --console-nav-gap: max(0.75rem, env(safe-area-inset-bottom, 0px));
+  --console-bottom-offset: calc(var(--console-nav-height) + var(--console-nav-gap));
+  --console-heading-height: 5rem;
+  --console-content-height: calc(100dvh - var(--console-bar-height) - var(--console-heading-height) - var(--console-gutter) - var(--console-bottom-offset));
+}
+/* Some backend-only sessions have no navigation links. */
+.app-shell:not(:has(.console-navigation)) {
+  --console-bottom-offset: 0px;
+}
+.console-main {
+  padding-bottom: calc(var(--console-gutter) + var(--console-bottom-offset));
+}
+@media (max-width: 1023px) {
+  .console-main :deep(:focus) {
+    scroll-margin-bottom: calc(var(--console-bottom-offset) + 0.5rem);
+  }
+}
+@media (min-width: 768px) {
+  .app-shell {
+    --console-gutter: 1.5rem;
+    --console-heading-height: 6rem;
+  }
+}
+@media (min-width: 1024px) {
+  .app-shell {
+    --console-sidebar-width: 220px;
+    --console-bottom-offset: 0px;
+    --console-gutter: clamp(1.25rem, 2vw, 2rem);
+  }
+  .app-shell.sidebar-collapsed {
+    --console-sidebar-width: 64px;
+  }
+  .app-shell:has(.console-navigation) {
+    padding-inline-start: var(--console-sidebar-width);
+  }
+}
+@media (min-width: 1024px) and (prefers-reduced-motion: no-preference) {
+  .app-shell {
+    transition: padding-inline-start 180ms ease;
+  }
+}
 :global(body:has(.app-layout-contained)) {
   min-height: 100dvh;
 }

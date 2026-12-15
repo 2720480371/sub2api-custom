@@ -18,7 +18,7 @@
     </div>
 
     <!-- 固定区域：分页器 -->
-    <div v-if="$slots.pagination" class="layout-section-fixed">
+    <div v-if="$slots.pagination" class="card layout-section-fixed">
       <slot name="pagination" />
     </div>
   </div>
@@ -47,7 +47,11 @@ onUnmounted(() => {
 /* 桌面端：Flexbox 布局 */
 .table-page-layout {
   @apply flex flex-col gap-6;
-  height: calc(100vh - 64px - 4rem); /* 减去 header + lg:p-8 的上下padding */
+  height: var(--console-content-height);
+}
+
+.table-page-layout.mobile-mode {
+  height: auto;
 }
 
 .layout-section-fixed {
@@ -60,7 +64,7 @@ onUnmounted(() => {
 
 /* 表格滚动容器 - 增强版表体滚动方案 */
 .table-scroll-container {
-  @apply flex flex-col overflow-hidden h-full bg-white dark:bg-dark-800 rounded-2xl border border-gray-200 dark:border-dark-700 shadow-sm;
+  @apply flex h-full flex-col overflow-hidden;
 }
 
 .table-scroll-container :deep(.table-wrapper) {

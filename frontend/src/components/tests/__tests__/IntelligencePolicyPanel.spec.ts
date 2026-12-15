@@ -27,6 +27,7 @@ vi.mock('@/api/admin', () => ({
 }))
 vi.mock('@/api/admin/intelligence', () => ({
   intelligenceScope: api.scope,
+  getIntelligenceWorkflow: async () => ({ revision: '', questions: [] }),
   policyOverview: api.overview,
   policyArtwork: api.art,
   releaseIntelligenceHold: api.release,
@@ -191,6 +192,42 @@ describe('intelligence monitoring policy', () => {
     await flushPromises()
     expect(w.find('[role="dialog"]').exists()).toBe(false)
     expect(w.get('[data-policy-id="9"]').text()).toContain('Nightly')
+    w.unmount()
+  })
+  it('uses the common efforts from scope and restores the preferred level when targets change back', async () => {
+    api.scope.mockImplementation(async (_groups, models: string[]) => ({
+      targets: models.length, account_ids: [1], group_counts: { 1: 1 },
+      reasoning_efforts: models.length === 1 ? ['high', 'xhigh', 'max'] : ['high'],
+    }))
+    const w = mountPanel([{ ...plan, reasoning_effort: 'xhigh' }])
+    await w.get('[data-edit-policy]').trigger('click')
+    await flushPromises()
+    const select = w.get<HTMLSelectElement>('[data-intelligence-effort]')
+    expect(Array.from(select.element.options, o => o.value)).toEqual(['default', 'high', 'xhigh', 'max'])
+    expect(select.element.value).toBe('xhigh')
+    await select.setValue('max')
+    await w.get('input[value="gpt-b"]').setValue(true)
+    await flushPromises()
+    expect(select.element.value).toBe('default')
+    expect(w.get('[role="status"]').text()).toContain('max')
+    await w.get('input[value="gpt-b"]').setValue(false)
+    await flushPromises()
+    expect(select.element.value).toBe('max')
+    expect(w.find('[role="status"]').exists()).toBe(false)
+    w.unmount()
+  })
+  it('saves model default when the server explicitly reports no common effort', async () => {
+    api.scope.mockResolvedValue({ targets: 1, account_ids: [1], group_counts: { 1: 1 }, reasoning_efforts: [] })
+    const w = mountPanel([{ ...plan, reasoning_effort: 'high' }])
+    await w.get('[data-edit-policy]').trigger('click')
+    await flushPromises()
+    const select = w.get<HTMLSelectElement>('[data-intelligence-effort]').element
+    expect(Array.from(select.options, o => o.value)).toEqual(['default'])
+    expect(w.get('[role="status"]').text()).toContain('high')
+    api.update.mockResolvedValue(plan)
+    await w.get('[data-save-policy]').trigger('click')
+    await flushPromises()
+    expect(api.update).toHaveBeenCalledWith(9, expect.objectContaining({ reasoning_effort: 'default' }))
     w.unmount()
   })
   it('restores and submits an explicitly selected model-default effort', async () => {
@@ -448,6 +485,33 @@ describe('intelligence monitoring policy', () => {
     expect(w.findAll('[data-result-id]')).toHaveLength(2)
     expect(w.get('[data-result-id="11"]').text()).toContain('请求中断')
     expect(w.get('[data-result-id="11"]').text()).toContain('该轮未保留分项明细')
+    w.unmount()
+  })
+  it('shows the original candy response and failure without rendering response markup', async () => {
+    const original = '  推导暂时没有得出答案。\n<script>alert("raw")</script>\n<b>21</b>  '
+    const row = defaults.results[0]
+    api.overview.mockResolvedValue({ states: [], results: [
+      { ...row, verdict: 'unknown', evidence: {
+        auto_verdict: 'unknown', checks: [],
+        candy_response_text: original, candy_error_message: 'expected numeric output',
+      } },
+      { ...row, result_id: 4, evidence: { auto_verdict: 'unknown', checks: [], candy_response_text: '' } },
+      { ...row, result_id: 3, evidence: { auto_verdict: 'pass', checks: [] } },
+    ] })
+    const w = mount(IntelligencePolicyResults, {
+      props: { plan, refreshKey: 0 },
+      global: { plugins: [i18n()], stubs: { BaseDialog: true } },
+    })
+    await flushPromises()
+    const details = w.get('[data-result-id="5"] [data-candy-response]')
+    expect(details.get('summary').text()).toBe('糖果题原始回答')
+    expect(details.attributes()).not.toHaveProperty('open')
+    expect(details.text()).toContain('失败原因 · expected numeric output')
+    expect(details.get('pre').element.textContent).toBe(original)
+    expect(details.find('script').exists()).toBe(false)
+    expect(details.find('b').exists()).toBe(false)
+    expect(w.get('[data-result-id="4"] [data-candy-response]').text()).toContain('本轮响应正文为空')
+    expect(w.find('[data-result-id="3"] [data-candy-response]').exists()).toBe(false)
     w.unmount()
   })
   it('loads artwork only when selected and refreshes the final verdict from the server after a veto', async () => {

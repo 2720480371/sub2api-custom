@@ -386,6 +386,12 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/payment/qq',
+    name: 'QQPayment',
+    component: () => import('@/views/user/QQPaymentView.vue'),
+    meta: { requiresAuth: false, requiresAdmin: false, title: 'QQ Payment', titleKey: 'payment.qqCheckout.title', requiresPayment: false }
+  },
+  {
     path: '/payment/result',
     name: 'PaymentResult',
     component: () => import('@/views/user/PaymentResultView.vue'),
@@ -408,6 +414,18 @@ const routes: RouteRecordRaw[] = [
       titleKey: 'payment.stripePay',
       requiresPayment: false
     }
+  },
+  {
+    path: '/payment/usdt',
+    name: 'USDTpayment',
+    component: () => import('@/views/user/USDTPaymentView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, title: 'USDT', titleKey: 'payment.methods.binance_usdt', requiresPayment: false }
+  },
+  {
+    path: '/payment/binance',
+    name: 'BinancePayment',
+    component: () => import('@/views/user/BinancePaymentView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, title: 'USDT', titleKey: 'payment.methods.binance_pay', requiresPayment: false }
   },
   {
     path: '/payment/airwallex',
@@ -502,6 +520,12 @@ const routes: RouteRecordRaw[] = [
       titleKey: 'admin.users.title',
       descriptionKey: 'admin.users.description'
     }
+  },
+  {
+    path: '/admin/user-tags',
+    name: 'AdminUserTags',
+    component: () => import('@/views/admin/UserTagsView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'User Tags', titleKey: 'admin.userTags.title' }
   },
   {
     path: '/admin/groups',
@@ -898,7 +922,7 @@ let authInitialized = false
 const navigationLoading = useNavigationLoadingState()
 // 延迟初始化预加载，传入 router 实例
 let routePrefetch: ReturnType<typeof useRoutePrefetch> | null = null
-const BACKEND_MODE_ALLOWED_PATHS = ['/login', '/key-usage', '/setup', '/payment/result', '/payment/airwallex', '/legal']
+const BACKEND_MODE_ALLOWED_PATHS = ['/login', '/key-usage', '/setup', '/payment/result', '/payment/qq', '/payment/airwallex', '/legal']
 const BACKEND_MODE_CALLBACK_PATHS = [
   '/qqbot/bind',
   '/qqbot/transfer',

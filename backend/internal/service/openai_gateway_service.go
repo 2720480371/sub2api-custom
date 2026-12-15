@@ -20,7 +20,6 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/platform/liveattestation"
-	"github.com/Wei-Shaw/sub2api/internal/service/basispoints"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/cespare/xxhash/v2"
 	"github.com/gin-gonic/gin"
@@ -315,6 +314,7 @@ type OpenAIForwardResult struct {
 
 	wsReplayInput                []json.RawMessage
 	wsReplayInputExists          bool
+	wsReplayOutputsComplete      bool
 	wsAccountFailoverReplayInput []json.RawMessage
 	streamReadIncomplete         bool
 }
@@ -463,30 +463,15 @@ var ErrNoAvailableCompactAccounts = errors.New("no available accounts support /r
 
 // OpenAIGatewayService handles OpenAI API gateway operations
 type OpenAIGatewayService struct {
-	openaiIPv6              *OpenAIIPv6Service
-	astraCandyMu            sync.Mutex
-	astraCandySeen          map[[32]byte]time.Time
-	astraCandyRunning       int
-	excelBPSModelsCache     openAIModelsCache
-	excelOAuthReauth        *OpenAIOAuthReauthService
-	excelBPSRecoveryMu      sync.Mutex
-	excelBPSRecoveryCancel  context.CancelFunc
-	excelBPSRecoveryDone    chan struct{}
-	excelBPSRecoveryStopped bool
-	excelBPSWarmMu          sync.Mutex
-	excelBPSWarmCancel      context.CancelFunc
-	excelBPSWarmDone        chan struct{}
-	excelBPSWarmStopped     bool
-	excelBPSImagesMu        sync.Mutex
-	excelBPSImages          *basispoints.ImageRelay
-	excelBPSAttachments     basispoints.AttachmentCache
-	excelBPSIPPoolMu        sync.Mutex
-	excelBPSIPPoolSyncedAt  time.Time
-	harvestIPPoolMu         sync.Mutex
-	harvestIPPoolExits      []harvestIPPoolExit
-	harvestIPPoolSyncedAt   time.Time
-	harvestIPPoolCursor     atomic.Uint64
-	codexHarvestRunMu       sync.RWMutex
+	openaiIPv6            *OpenAIIPv6Service
+	astraCandyMu          sync.Mutex
+	astraCandySeen        map[[32]byte]time.Time
+	astraCandyRunning     int
+	harvestIPPoolMu       sync.Mutex
+	harvestIPPoolExits    []harvestIPPoolExit
+	harvestIPPoolSyncedAt time.Time
+	harvestIPPoolCursor   atomic.Uint64
+	codexHarvestRunMu     sync.RWMutex
 	// openaiCodexTickets: accountID\x00model → *openAICodexTicket，292 长度门票。
 	openaiCodexTickets             sync.Map
 	codex780Routes                 codex780RouteCache
@@ -561,6 +546,7 @@ type OpenAIGatewayService struct {
 	openaiWSRetryMetrics                openAIWSRetryMetrics
 	responseHeaderFilter                *responseheaders.CompiledHeaderFilter
 	codexSnapshotThrottle               *accountWriteThrottle
+	modelAvailabilityDiagCache          modelAvailabilityDiagnosisCache
 	openAIModelsCache                   openAIModelsCache
 	openaiCompatSessionResponses        sessionMemoryCache
 	openaiCompatAnthropicDigestSessions sessionMemoryCache
@@ -718,6 +704,11 @@ func (s *OpenAIGatewayService) checkChannelPricingRestriction(ctx context.Contex
 	if groupID == nil || s.channelService == nil || requestedModel == "" {
 		return false
 	}
+	if openAICompositePoolActive(ctx) {
+		return checkCompositePoolChannelPricingRestriction(ctx, func(candCtx context.Context) bool {
+			return s.checkChannelPricingRestriction(candCtx, groupID, requestedModel)
+		})
+	}
 	mapping := s.channelService.ResolveChannelMapping(ctx, *groupID, requestedModel)
 	billingModel := billingModelForRestriction(mapping.BillingModelSource, requestedModel, mapping.MappedModel)
 	if billingModel == "" {
@@ -727,14 +718,28 @@ func (s *OpenAIGatewayService) checkChannelPricingRestriction(ctx context.Contex
 }
 
 func (s *OpenAIGatewayService) isUpstreamModelRestrictedByChannel(ctx context.Context, groupID int64, account *Account, requestedModel string, requireCompact bool) bool {
-	if s.channelService == nil {
+	if s.channelService == nil || account == nil {
 		return false
 	}
+	poolActive := openAICompositePoolActive(ctx)
 	if compactForwardModel, ok := openAIForwardModelFromContext(ctx); ok {
-		requestedModel = compactForwardModel.model
+		if !poolActive {
+			requestedModel = compactForwardModel.model
+		}
 		requireCompact = compactForwardModel.useCompactModelMapping
 	}
-	upstreamModel := resolveOpenAIAccountUpstreamModelForRequest(account, requestedModel, requireCompact)
+	if poolActive && account.Platform != "" {
+		ctx = WithResolvedTargetPlatform(ctx, account.Platform)
+		if mapping := s.channelService.ResolveChannelMapping(ctx, groupID, requestedModel); mapping.Mapped {
+			requestedModel = mapping.MappedModel
+		}
+	}
+	var upstreamModel string
+	if account.Platform == PlatformAntigravity {
+		upstreamModel = mapAntigravityModel(account, requestedModel)
+	} else {
+		upstreamModel = resolveOpenAIAccountUpstreamModelForRequest(account, requestedModel, requireCompact)
+	}
 	if upstreamModel == "" {
 		return false
 	}

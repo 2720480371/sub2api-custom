@@ -174,6 +174,7 @@ func TestBatchImagePublicService_Submit(t *testing.T) {
 		job := repo.jobs[got.ID]
 		require.InDelta(t, 0.25, job.BaseUnitPrice, 1e-12)
 		require.InDelta(t, 0.5, job.GroupRateMultiplier, 1e-12)
+		require.Equal(t, &GroupPrice{Rate: 0.5, Source: "personal"}, job.GroupPrice)
 		require.InDelta(t, 1.25, job.AccountRateMultiplier, 1e-12)
 		require.InDelta(t, 0.8, job.BatchDiscountMultiplier, 1e-12)
 		// 配置的 hold(0.6) < discount(0.8) 属于会导致结算死锁的脏数据，
@@ -920,6 +921,16 @@ func (r *publicBatchImageAccountRepo) ListSchedulableByPlatform(_ context.Contex
 		}
 	}
 	return out, nil
+}
+
+func (r *publicBatchImageAccountRepo) ListSchedulableUngroupedByPlatform(_ context.Context, platform string) ([]Account, error) {
+	var accounts []Account
+	for _, acc := range r.accounts {
+		if acc.Platform == platform && acc.matchesSchedulingGroup(nil) {
+			accounts = append(accounts, acc)
+		}
+	}
+	return accounts, nil
 }
 
 func (r *publicBatchImageAccountRepo) ListSchedulableByGroupIDAndPlatform(ctx context.Context, _ int64, platform string) ([]Account, error) {

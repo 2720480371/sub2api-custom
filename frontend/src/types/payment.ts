@@ -19,7 +19,7 @@ export type OrderStatus =
   | 'REFUNDED'
   | 'REFUND_FAILED'
 
-export type PaymentType = 'alipay' | 'wxpay' | 'alipay_direct' | 'wxpay_direct' | 'stripe' | 'easypay' | 'airwallex'
+export type PaymentType = 'alipay' | 'wxpay' | 'alipay_direct' | 'wxpay_direct' | 'stripe' | 'easypay' | 'airwallex' | 'binance_pay' | 'binance_usdt'
 
 export type OrderType = 'balance' | 'subscription'
 
@@ -67,7 +67,63 @@ export interface MethodLimitsResponse {
 }
 
 /** Response from /payment/checkout-info API — single call for the payment page */
+export interface USDTCheckoutOption {
+  provider_id: number
+  provider_name: string
+  network: string
+  name: string
+  deposit_dust: string
+  rate: string
+}
+
+export interface USDTRate {
+  rate: string
+  source: string
+  quoted_at: string
+  expires_at: string
+}
+
+/** Legacy Binance UID checkout rate response. */
+export type BinancePayRate = USDTRate
+
+export interface USDTOrderDetails {
+  base_amount?: string
+  discount_amount?: string
+  network: string
+  address: string
+  exact_amount: string
+  cny_amount: string
+  cny_pay_amount: string
+  rate: string
+  review_required: boolean
+  deposit_detected?: boolean
+}
+
+/** One QQ-created order, accessible only with its scoped checkout token. */
+export interface QQPaymentCheckout {
+  order_id: number
+  amount: number
+  pay_amount: number
+  fee_rate: number
+  bonus_amount: number
+  currency: string
+  payment_type: string
+  status: OrderStatus
+  expires_at: string
+  pay_url?: string
+  qr_code?: string
+  client_secret?: string
+  stripe_publishable_key?: string
+  intent_id?: string
+  country_code?: string
+  payment_env?: string
+  usdt?: USDTOrderDetails
+}
+
 export interface CheckoutInfoResponse {
+  min_amount?: number
+  max_amount?: number
+  usdt_options?: USDTCheckoutOption[]
   methods: Record<string, MethodLimit>
   global_min: number
   global_max: number
@@ -95,6 +151,16 @@ export interface CheckoutInfoResponse {
 // ==================== Orders ====================
 
 export interface PaymentOrder {
+  /** Signed payment results expose the CNY price without the recipient details. */
+  cny_pay_amount?: string
+  usdt?: USDTOrderDetails
+  binance_pay?: {
+    receiver_id: string
+    exact_amount: string
+    cny_amount?: string
+    cny_pay_amount?: string
+    rate?: string
+  }
  coupon?: { id: number; name: string; discount_amount: number; bonus_amount: number; review_required: boolean }
   id: number
   user_id: number
@@ -109,6 +175,7 @@ export interface PaymentOrder {
   status: OrderStatus
   order_type: OrderType
   created_at: string
+  updated_at?: string
   expires_at: string
   paid_at?: string
   completed_at?: string
@@ -182,6 +249,10 @@ export interface ProviderInstance {
 // ==================== Request / Response ====================
 
 export interface CreateOrderRequest {
+  usdt_rate?: string
+  binance_pay_rate?: string
+  usdt_provider_id?: number
+  usdt_network?: string
   coupon_id?: number
   amount: number
   payment_type: string
@@ -216,6 +287,7 @@ export interface WechatJSAPIPayload {
 
 export interface CreateOrderResult {
   order_id: number
+  reused_order?: boolean
   amount: number
   pay_url?: string
   qr_code?: string

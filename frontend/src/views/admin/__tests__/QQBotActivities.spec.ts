@@ -13,7 +13,7 @@ import QQBotTransferSettings from '@/components/admin/qqbot/QQBotTransferSetting
 import QQActivityPreview from '@/components/admin/qqbot/QQActivityPreview.vue'
 import QQBotActivitiesView from '../QQBotActivitiesView.vue'
 
-const api = vi.hoisted(() => ({ activityPreview: vi.fn(), rankingConfig: vi.fn(), saveRankings: vi.fn(), rewardCodes: vi.fn(), checkinConfig: vi.fn(), saveCheckin: vi.fn(), inviteConfig: vi.fn(), saveInvite: vi.fn(), transferConfig: vi.fn(), saveTransfer: vi.fn(), lotteryConfig: vi.fn(), saveLottery: vi.fn(), lotteryDraws: vi.fn(), lotteryState: vi.fn() }))
+const api = vi.hoisted(() => ({ activityPreview: vi.fn(), activityTemplates: vi.fn(), config: vi.fn(), rankingConfig: vi.fn(), saveRankings: vi.fn(), rewardCodes: vi.fn(), checkinConfig: vi.fn(), saveCheckin: vi.fn(), inviteConfig: vi.fn(), saveInvite: vi.fn(), transferConfig: vi.fn(), saveTransfer: vi.fn(), lotteryConfig: vi.fn(), saveLottery: vi.fn(), lotteryDraws: vi.fn(), lotteryState: vi.fn() }))
 vi.mock('@/api/qqbot', () => ({ qqbotAPI: api }))
 const couponApi = vi.hoisted(() => ({ templates: vi.fn() }))
 vi.mock('@/api/coupons', () => ({ adminCouponAPI: couponApi }))
@@ -26,12 +26,6 @@ function growthConfig(chances = [0, 0, 0]) {
     { id: 'first_usage', name: '首次成功 API 调用', kind: 'usage_count', target: 1, chances: chances[1], enabled: chances[1]! > 0 },
     { id: 'explorer', name: '模型探险家', kind: 'model_count', target: 3, chances: chances[2], enabled: chances[2]! > 0 }
   ].map(task => ({ ...task, period: 'once', reward: rewardConfig(task.chances) })) }
-}
-function rechargeTask() {
-  return {
-    id: 'lottery_recharge', name: '累计充值赠抽奖次数', kind: 'recharge_total', target: 50,
-    enabled: true, chances: 1, reward: rewardConfig(1), live_lottery_recharge: true
-  }
 }
 
 describe('QQ activity pages with real translations', () => {
@@ -53,7 +47,13 @@ describe('QQ activity pages with real translations', () => {
     api.lotteryConfig.mockResolvedValue({ enabled: false, title: 'Lottery', prizes: [{ name: 'Win', amount: 1, probability_bps: 1000 }, { name: 'Thanks', amount: 0, probability_bps: 9000 }] })
     api.saveLottery.mockImplementation(async c => c)
     api.lotteryDraws.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20 })
-    api.lotteryState.mockResolvedValue({ user_id: 7, recharge_total: 35, earned: 3, used: 1, remaining: 2, next_recharge: 5 })
+    api.lotteryState.mockResolvedValue({ user_id: 7, earned: 3, bonus_chances: 3, used: 1, remaining: 2, guarantee_every: 0, draws_until_guarantee: 0 })
+    api.config.mockResolvedValue({ enabled: true, reward_budget_daily: null, reward_alert_daily: 0 })
+    api.activityTemplates.mockResolvedValue({
+      current: { version: 'v1', checkin: {}, lottery: {}, invite: {}, ranking: {}, budget: null },
+      light: { version: 'light', checkin: {}, lottery: {}, invite: {}, ranking: {}, budget: 1 },
+      active: { version: 'active', checkin: {}, lottery: {}, invite: {}, ranking: {}, budget: 5 }
+    })
   })
   afterEach(() => { try { expect(console.error).not.toHaveBeenCalled() } finally { delete config.global.stubs.RouterLink; vi.restoreAllMocks() } })
   it.each(['zh', 'en'] as const)('%s saves check-in range independently and rejects reversed endpoints', async locale => {
@@ -66,21 +66,144 @@ describe('QQ activity pages with real translations', () => {
     expect(api.saveCheckin).not.toHaveBeenCalled()
     expect(w.get('[role="alert"]').text()).toBe(translation.global.t('qqbot.invalidRange'))
     await w.get('[data-testid="max-amount"]').setValue('0.9')
-    await w.get('[data-testid="min-recharge-total"]').setValue('12.001')
+    await w.get('[data-testid="eligibility-add-group"]').trigger('click')
+    await w.get('[data-testid="eligibility-kind-0-0"]').setValue('recharge_total')
+    await w.get('[data-testid="eligibility-target-0-0"]').setValue('12.001')
     await w.get('form').trigger('submit')
     expect(api.saveCheckin).not.toHaveBeenCalled()
-    expect(w.get('[role="alert"]').text()).toBe(translation.global.t('qqbot.invalidRechargeThreshold'))
-    await w.get('[data-testid="min-recharge-total"]').setValue('12')
-    await w.get('[data-testid="min-recharge-30d"]').setValue('5.25')
-    await w.get('[data-testid="recharge-window-days"]').setValue('7')
+    expect(w.get('[role="alert"]').text()).toBe(translation.global.t('qqbot.eligibility.invalid'))
+    await w.get('[data-testid="eligibility-target-0-0"]').setValue('12')
+    await w.get('[data-testid="eligibility-add-condition-0"]').trigger('click')
+    await w.get('[data-testid="eligibility-kind-0-1"]').setValue('recharge_recent')
+    await w.get('[data-testid="eligibility-target-0-1"]').setValue('5.25')
+    await w.get('[data-testid="eligibility-window-0-1"]').setValue('7')
     expect(w.find('[data-testid="streak-chances"]').exists()).toBe(true)
     expect(w.find('[data-testid="task-chances-0"]').exists()).toBe(false)
-    expect(w.text()).toContain(translation.global.t('qqbot.minimumRecentRecharge', { days: 7 }))
+    expect(w.text()).toContain(translation.global.t('qqbot.eligibility.recentLabel', { days: 7 }))
     await w.get('form').trigger('submit')
     await flushPromises()
-    expect(api.saveCheckin).toHaveBeenCalledWith({ coupon_template_id: 0, coupon_quantity: 0, enabled: true, min_amount: 0.7, max_amount: 0.9, min_recharge_total: 12, min_recharge_30d: 5.25, recharge_window_days: 7, streak_days: 7, streak_chances: 0, streak_reward: rewardConfig(), reward_distribution: defaultCheckinDistribution(), milestones: [], growth: growthConfig() })
+    expect(api.saveCheckin).toHaveBeenCalledWith({ counting_eligibility: { operator: 'or', groups: [] }, coupon_template_id: 0, coupon_quantity: 0, enabled: true, min_amount: 0.7, max_amount: 0.9, min_recharge_total: 0, min_recharge_30d: 0, recharge_window_days: 30, eligibility: { operator: 'or', groups: [{ operator: 'and', conditions: [{ kind: 'recharge_total', target: 12 }, { kind: 'recharge_recent', target: 5.25, window_days: 7 }] }] }, streak_days: 7, streak_chances: 0, streak_reward: rewardConfig(), reward_distribution: defaultCheckinDistribution(), milestones: [], growth: growthConfig() })
     expect(w.get('[role="status"]').text()).toBe(translation.global.t('common.saved'))
     w.unmount()
+  })
+  it.each(['zh', 'en'] as const)('%s saves mixed eligibility groups and independent recent recharge windows', async locale => {
+    const w = mount(QQBotCheckinSettings, { global: { plugins: [i18n(locale)] } })
+    await flushPromises()
+    await w.get('[data-testid="eligibility-add-group"]').trigger('click')
+    await w.get('[data-testid="eligibility-target-0-0"]').setValue('100')
+    await w.get('[data-testid="eligibility-add-condition-0"]').trigger('click')
+    await w.get('[data-testid="eligibility-kind-0-1"]').setValue('recharge_recent')
+    await w.get('[data-testid="eligibility-target-0-1"]').setValue('10')
+    await w.get('[data-testid="eligibility-window-0-1"]').setValue('7')
+    await w.get('[data-testid="eligibility-add-group"]').trigger('click')
+    await w.get('[data-testid="eligibility-kind-1-0"]').setValue('recharge_recent')
+    await w.get('[data-testid="eligibility-target-1-0"]').setValue('50')
+    await w.get('[data-testid="eligibility-window-1-0"]').setValue('60')
+    await w.get('[data-testid="eligibility-group-operator-1"]').setValue('or')
+    await w.get('[data-testid="eligibility-add-condition-1"]').trigger('click')
+    await w.get('[data-testid="eligibility-kind-1-1"]').setValue('usage_amount_streak')
+    await w.get('[data-testid="eligibility-target-1-1"]').setValue('3')
+    await w.get('[data-testid="eligibility-daily-1-1"]').setValue('5.25')
+    await w.get('[data-testid="eligibility-operator"]').setValue('and')
+    await w.get('form').trigger('submit'); await flushPromises()
+    expect(api.saveCheckin).toHaveBeenLastCalledWith(expect.objectContaining({ eligibility: { operator: 'and', groups: [
+      { operator: 'and', conditions: [{ kind: 'usage_count', target: 100 }, { kind: 'recharge_recent', target: 10, window_days: 7 }] },
+      { operator: 'or', conditions: [{ kind: 'recharge_recent', target: 50, window_days: 60 }, { kind: 'usage_amount_streak', target: 3, daily_amount: 5.25 }] }
+    ] } }))
+    expect(w.text()).not.toContain('qqbot.')
+    w.unmount()
+    const reopened = mount(QQBotCheckinSettings, { global: { plugins: [i18n(locale)] } })
+    await flushPromises()
+    expect(reopened.get<HTMLInputElement>('[data-testid="eligibility-window-0-1"]').element.value).toBe('7')
+    expect(reopened.get<HTMLInputElement>('[data-testid="eligibility-window-1-0"]').element.value).toBe('60')
+    await reopened.get('[data-testid="eligibility-kind-1-1"]').setValue('usage_tokens')
+    expect(reopened.find('[data-testid="eligibility-daily-1-1"]').exists()).toBe(false)
+    await reopened.get('form').trigger('submit'); await flushPromises()
+    expect(api.saveCheckin.mock.lastCall![0].eligibility.groups[1].conditions[1]).toEqual({ kind: 'usage_tokens', target: 1 })
+    await reopened.get('[data-testid="eligibility-remove-group-1"]').trigger('click')
+    await reopened.get('[data-testid="eligibility-remove-group-0"]').trigger('click')
+    await reopened.get('form').trigger('submit'); await flushPromises()
+    expect(api.saveCheckin).toHaveBeenLastCalledWith(expect.objectContaining({ eligibility: { operator: 'and', groups: [] }, min_recharge_total: 0, min_recharge_30d: 0 }))
+    reopened.unmount()
+  })
+  it.each(['zh', 'en'] as const)('%s independently configures, validates, reloads and clears counting conditions', async locale => {
+    const translation = i18n(locale)
+    const w = mount(QQBotCheckinSettings, { global: { plugins: [translation] } })
+    await flushPromises()
+    expect(w.get('[data-testid="checkin-counting-eligibility"]').text()).toContain(translation.global.t('qqbot.countingEligibility.empty'))
+    await w.get('[data-testid="eligibility-add-group"]').trigger('click')
+    await w.get('[data-testid="eligibility-target-0-0"]').setValue('1')
+    await w.get('[data-testid="counting-eligibility-add-group"]').trigger('click')
+    await w.get('[data-testid="counting-eligibility-target-0-0"]').setValue('1.5')
+    await w.get('form').trigger('submit')
+    expect(api.saveCheckin).not.toHaveBeenCalled()
+    expect(w.get('[role="alert"]').text()).toBe(translation.global.t('qqbot.eligibility.invalid'))
+    await w.get('[data-testid="counting-eligibility-target-0-0"]').setValue('100')
+    await w.get('[data-testid="counting-eligibility-add-condition-0"]').trigger('click')
+    await w.get('[data-testid="counting-eligibility-kind-0-1"]').setValue('usage_amount')
+    await w.get('[data-testid="counting-eligibility-target-0-1"]').setValue('5.25')
+    await w.get('[data-testid="counting-eligibility-add-group"]').trigger('click')
+    await w.get('[data-testid="counting-eligibility-kind-1-0"]').setValue('recharge_recent')
+    await w.get('[data-testid="counting-eligibility-window-1-0"]').setValue('7')
+    await w.get('[data-testid="counting-eligibility-target-1-0"]').setValue('50')
+    await w.get('form').trigger('submit'); await flushPromises()
+    expect(api.saveCheckin).toHaveBeenLastCalledWith(expect.objectContaining({
+      eligibility: { operator: 'or', groups: [{ operator: 'and', conditions: [{ kind: 'usage_count', target: 1 }] }] },
+      counting_eligibility: { operator: 'or', groups: [
+        { operator: 'and', conditions: [{ kind: 'usage_count', target: 100 }, { kind: 'usage_amount', target: 5.25 }] },
+        { operator: 'and', conditions: [{ kind: 'recharge_recent', target: 50, window_days: 7 }] }
+      ] }
+    }))
+    expect(w.text()).not.toContain('qqbot.')
+    w.unmount()
+    const reopened = mount(QQBotCheckinSettings, { global: { plugins: [translation] } })
+    await flushPromises()
+    expect(reopened.get<HTMLInputElement>('[data-testid="counting-eligibility-window-1-0"]').element.value).toBe('7')
+    await reopened.get('[data-testid="counting-eligibility-remove-group-1"]').trigger('click')
+    await reopened.get('[data-testid="counting-eligibility-remove-group-0"]').trigger('click')
+    await reopened.get('form').trigger('submit'); await flushPromises()
+    expect(api.saveCheckin.mock.lastCall![0].counting_eligibility).toEqual({ operator: 'or', groups: [] })
+    expect(api.saveCheckin.mock.lastCall![0].eligibility.groups[0].conditions[0].target).toBe(1)
+    reopened.unmount()
+  })
+  it.each(['zh', 'en'] as const)('%s saves rolling usage conditions in both check-in gates', async locale => {
+    const translation = i18n(locale)
+    const w = mount(QQBotCheckinSettings, { global: { plugins: [translation] } })
+    await flushPromises()
+    for (const prefix of ['eligibility', 'counting-eligibility']) {
+      await w.get(`[data-testid="${prefix}-add-group"]`).trigger('click')
+      // Switching away from a recent recharge rule removes its window field.
+      await w.get(`[data-testid="${prefix}-kind-0-0"]`).setValue('recharge_recent')
+      await w.get(`[data-testid="${prefix}-window-0-0"]`).setValue('7')
+      await w.get(`[data-testid="${prefix}-kind-0-0"]`).setValue('usage_count_24h')
+      await w.get(`[data-testid="${prefix}-target-0-0"]`).setValue('100')
+      expect(w.find(`[data-testid="${prefix}-window-0-0"]`).exists()).toBe(false)
+      await w.get(`[data-testid="${prefix}-add-condition-0"]`).trigger('click')
+      await w.get(`[data-testid="${prefix}-kind-0-1"]`).setValue('usage_amount_24h')
+      expect(w.get(`[data-testid="${prefix}-target-0-1"]`).attributes('step')).toBe('0.01')
+      await w.get(`[data-testid="${prefix}-target-0-1"]`).setValue('1.25')
+      await w.get(`[data-testid="${prefix}-add-condition-0"]`).trigger('click')
+      await w.get(`[data-testid="${prefix}-kind-0-2"]`).setValue('usage_tokens_24h')
+      expect(w.get(`[data-testid="${prefix}-target-0-2"]`).attributes('step')).toBe('1')
+      await w.get(`[data-testid="${prefix}-target-0-2"]`).setValue('10000')
+      expect(w.get(`[data-testid="${prefix}-summary"]`).text()).toContain(translation.global.t('qqbot.eligibility.rollingKinds.usage_amount_24h'))
+    }
+    expect(w.text()).toContain(translation.global.t('qqbot.eligibility.rollingHelp'))
+    expect(w.text()).not.toContain('qqbot.')
+    await w.get('form').trigger('submit'); await flushPromises()
+    const expected = { operator: 'or', groups: [{ operator: 'and', conditions: [
+      { kind: 'usage_count_24h', target: 100 }, { kind: 'usage_amount_24h', target: 1.25 }, { kind: 'usage_tokens_24h', target: 10000 }
+    ] }] }
+    expect(api.saveCheckin).toHaveBeenLastCalledWith(expect.objectContaining({ eligibility: expected, counting_eligibility: expected }))
+    w.unmount()
+    const reopened = mount(QQBotCheckinSettings, { global: { plugins: [translation] } })
+    await flushPromises()
+    for (const prefix of ['eligibility', 'counting-eligibility']) {
+      expect(reopened.get<HTMLSelectElement>(`[data-testid="${prefix}-kind-0-0"]`).element.value).toBe('usage_count_24h')
+      expect(reopened.get<HTMLInputElement>(`[data-testid="${prefix}-target-0-1"]`).element.value).toBe('1.25')
+      expect(reopened.get<HTMLInputElement>(`[data-testid="${prefix}-target-0-2"]`).element.value).toBe('10000')
+    }
+    reopened.unmount()
   })
   it.each(['zh', 'en'] as const)('%s validates, saves and reloads administrator reward probabilities', async locale => {
     const translation = i18n(locale)
@@ -155,7 +278,7 @@ describe('QQ activity pages with real translations', () => {
     expect(w.get('[role="alert"]').text()).toBe('Save failed')
     expect(w.find('[data-testid="streak-chances"]').exists()).toBe(false)
     await w.get('form').trigger('submit'); await flushPromises()
-    expect(api.saveCheckin).toHaveBeenLastCalledWith({ coupon_template_id: 0, coupon_quantity: 0, enabled: true, min_amount: 0.1, max_amount: 0.5, min_recharge_total: 0, min_recharge_30d: 0, recharge_window_days: 30, streak_days: 7, streak_chances: 0, streak_reward: rewardConfig(), reward_distribution: defaultCheckinDistribution(), milestones: [], growth: growthConfig([1, 0, 1000]) })
+    expect(api.saveCheckin).toHaveBeenLastCalledWith({ counting_eligibility: { operator: 'or', groups: [] }, coupon_template_id: 0, coupon_quantity: 0, enabled: true, min_amount: 0.1, max_amount: 0.5, min_recharge_total: 0, min_recharge_30d: 0, recharge_window_days: 30, streak_days: 7, streak_chances: 0, streak_reward: rewardConfig(), reward_distribution: defaultCheckinDistribution(), milestones: [], growth: growthConfig([1, 0, 1000]), eligibility: { operator: 'or', groups: [] } })
     expect(w.find('[role="alert"]').exists()).toBe(false)
     expect(w.get('[role="status"]').text()).toBe(translation.global.t('common.saved'))
     w.unmount()
@@ -294,7 +417,7 @@ describe('QQ activity pages with real translations', () => {
     const w = mount(QQBotGrowthSettings, { global: { plugins: [translation] } })
     await flushPromises()
     expect(w.find('form form').exists()).toBe(false)
-    expect(w.get('[data-testid="periodic-preset"]').findAll('option').map(option => option.attributes('value'))).toEqual(['usage_amount', 'usage_tokens', 'usage_count', 'recharge_total', 'usage_amount_days', 'usage_amount_streak', 'recharge_days', 'recharge_streak', 'live_lottery_recharge'])
+    expect(w.get('[data-testid="periodic-preset"]').findAll('option').map(option => option.attributes('value'))).toEqual(['usage_amount', 'usage_tokens', 'usage_count', 'recharge_total', 'usage_amount_days', 'usage_amount_streak', 'recharge_days', 'recharge_streak'])
     await w.get('[data-testid="add-periodic-task"]').trigger('click')
     expect((w.get('[data-testid="periodic-enabled-0"]').element as HTMLInputElement).checked).toBe(false)
     await w.get('[data-testid="periodic-name-0"]').setValue('Every USD 10')
@@ -352,73 +475,15 @@ describe('QQ activity pages with real translations', () => {
     expect(w.get('[data-testid="add-periodic-task"]').attributes('disabled')).toBeDefined()
     await w.get('[data-testid="periodic-growth-form"]').trigger('submit'); await flushPromises()
     expect(api.saveCheckin.mock.lastCall![0].growth.periodic_tasks).toHaveLength(12)
-    await w.get('[data-testid="periodic-preset"]').setValue('live_lottery_recharge')
-    await w.get('[data-testid="add-periodic-task"]').trigger('click')
-    expect(w.findAll('[data-testid="periodic-task"]')).toHaveLength(13)
-    expect(w.get('option[value="live_lottery_recharge"]').attributes('disabled')).toBeDefined()
     expect(w.get('[data-testid="add-periodic-task"]').attributes('disabled')).toBeDefined()
-    await w.get('[data-testid="periodic-growth-form"]').trigger('submit')
-    await flushPromises()
-    expect(api.saveCheckin.mock.lastCall![0].growth.periodic_tasks[12]).toEqual(expect.objectContaining({
-      kind: 'recharge_total', live_lottery_recharge: true, reward: rewardConfig(1)
-    }))
     w.unmount()
   })
-  it.each(['zh', 'en'] as const)('%s saves the migrated recharge rule alongside other repeating challenges', async locale => {
-    const translation = i18n(locale)
-    api.checkinConfig.mockResolvedValueOnce({
-      _version: 'whole-config',
-      _sections: { periodic_tasks: 'original-tasks' },
-      growth: { ...growthConfig(), periodic_tasks: [rechargeTask()] }
-    })
-    const w = mount(QQBotGrowthSettings, { global: { plugins: [translation] } })
-    await flushPromises()
-    const form = w.get('[data-testid="periodic-growth-form"]')
-    expect(form.findAll('button[type="submit"]')).toHaveLength(1)
-    expect(form.text()).toContain(translation.global.t('qqbot.growth.lotteryRechargeHelp'))
-    const threshold = form.get<HTMLInputElement>('[data-testid="periodic-target-0"]')
-    const chances = form.get<HTMLInputElement>('[data-testid="periodic-chances-0"]')
-    const toggle = form.get('[data-testid="periodic-enabled-0"]')
-    expect(threshold.element.value).toBe('50')
-    expect(chances.element.value).toBe('1')
-    expect(form.get('[data-testid="periodic-kind-0"]').attributes('disabled')).toBeDefined()
-    expect(form.get('[data-testid="periodic-kind-0"]').text()).toBe(translation.global.t('qqbot.growth.lotteryRechargeKind'))
-    expect(form.get('[data-testid="periodic-reward-type-0"]').attributes('disabled')).toBeDefined()
-    await threshold.setValue('20.001')
-    await form.trigger('submit')
-    expect(api.saveCheckin).not.toHaveBeenCalled()
-    expect(w.get('[role="alert"]').text()).toBe(translation.global.t('qqbot.growth.invalidTask'))
-    await threshold.setValue('20.25')
-    await chances.setValue('0')
-    await form.trigger('submit')
-    expect(api.saveCheckin).not.toHaveBeenCalled()
-    await chances.setValue('2')
-    await toggle.setValue(false)
-    await form.get('[data-testid="add-periodic-task"]').trigger('click')
-    await form.trigger('submit')
-    await flushPromises()
-    expect(api.saveCheckin).toHaveBeenLastCalledWith(expect.objectContaining({
-      _section: 'periodic_tasks', _version: 'original-tasks',
-      growth: expect.objectContaining({ periodic_tasks: [
-        { ...rechargeTask(), target: 20.25, enabled: false, chances: 2, reward: rewardConfig(2) },
-        expect.objectContaining({ kind: 'usage_amount' })
-      ] })
-    }))
-    expect(threshold.element.value).toBe('20.25')
-    await form.get('[data-testid="periodic-remove-0"]').trigger('click')
-    await form.trigger('submit')
-    await flushPromises()
-    expect(api.saveCheckin.mock.lastCall![0].growth.periodic_tasks).toEqual([expect.objectContaining({ kind: 'usage_amount' })])
-    expect(form.get('option[value="live_lottery_recharge"]').attributes('disabled')).toBeUndefined()
-    w.unmount()
-  })
-  it.each(['zh', 'en'] as const)('%s validates and saves prize probabilities independently of the recharge rule', async locale => {
+
+  it.each(['zh', 'en'] as const)('%s validates prize probabilities and displays awarded draw chances', async locale => {
     const translation = i18n(locale)
     const w = mount(QQBotLotterySettings, { global: { plugins: [translation] } })
     await flushPromises()
     expect(w.text()).toContain(translation.global.t('qqbot.lotteryCommand'))
-    expect(w.find('[data-testid="recharge-step"]').exists()).toBe(false)
-    expect(w.find('[data-testid="chances-per-step"]').exists()).toBe(false)
     const form = w.findAll('form')[0]!
     const save = () => form.get('button[type="submit"]')
     await w.get('[data-testid="probability-0"]').setValue('25.25')
@@ -431,16 +496,38 @@ describe('QQ activity pages with real translations', () => {
     const lookup = w.findAll('form')[1]!
     await lookup.get('input').setValue('7'); await lookup.trigger('submit'); await flushPromises()
     expect(api.lotteryState).toHaveBeenCalledWith(7)
-    expect(w.get('dd').text()).toBe('$35.00')
-    const rechargePrompt = translation.global.t('qqbot.nextRecharge', { amount: '5.00' })
-    expect(w.text()).toContain(rechargePrompt)
-    api.lotteryState.mockResolvedValueOnce({ user_id: 7, recharge_total: 35, earned: 3, used: 1, remaining: 2, next_recharge: 0 })
-    await lookup.trigger('submit'); await flushPromises()
-    expect(w.text()).not.toContain(translation.global.t('qqbot.nextRecharge', { amount: '0.00' }))
+    expect(w.findAll('dd').map(item => item.text())).toEqual(['3', '3', '1', '2'])
     api.lotteryState.mockRejectedValueOnce(new Error('User not found'))
     await lookup.trigger('submit'); await flushPromises()
-    expect(w.text()).not.toContain('$35.00000000')
+    expect(w.find('dl').exists()).toBe(false)
     expect(w.text()).toContain('User not found')
+  })
+  it.each(['zh', 'en'] as const)('%s omits retired recharge controls and fields while preserving prizes and guarantees', async locale => {
+    const translation = i18n(locale)
+    api.lotteryConfig.mockResolvedValueOnce({
+      _version: 'lottery-1', enabled: true, title: 'Lottery',
+      recharge_step: 20, chances_per_step: 3, recharge_rule_version: 2,
+      prizes: [{ name: 'Win', amount: 1, probability_bps: 10000 }],
+      guarantee_enabled: false, guarantee_every: 10, guarantee_prizes: [{ name: 'Guarantee', amount: 1, probability_bps: 10000 }]
+    })
+    const w = mount(QQBotLotterySettings, { global: { plugins: [translation] } })
+    await flushPromises()
+    expect(w.find('[data-testid="lottery-recharge-settings"]').exists()).toBe(false)
+    expect(w.text()).not.toContain(translation.global.t('qqbot.workspace.unsaved'))
+    await w.get('[data-testid="guarantee-enabled"]').setValue(true)
+    expect(w.text()).toContain(translation.global.t('qqbot.workspace.unsaved'))
+    const beforeUnload = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(beforeUnload)
+    expect(beforeUnload.defaultPrevented).toBe(true)
+    await w.findAll('form')[0]!.trigger('submit'); await flushPromises()
+    expect(api.saveLottery).toHaveBeenLastCalledWith({
+      _version: 'lottery-1', enabled: true, title: 'Lottery',
+      prizes: [{ name: 'Win', amount: 1, probability_bps: 10000 }],
+      guarantee_enabled: true, guarantee_every: 10,
+      guarantee_prizes: [{ name: 'Guarantee', amount: 1, probability_bps: 10000 }]
+    })
+    expect(w.text()).not.toContain(translation.global.t('qqbot.workspace.unsaved'))
+    w.unmount()
   })
   it.each(['zh', 'en'] as const)('%s configures an independent guaranteed pool and displays progress', async locale => {
     const translation = i18n(locale)
@@ -486,7 +573,7 @@ describe('QQ activity pages with real translations', () => {
       guarantee_prizes: [{ name: 'Guaranteed credit', amount: 2.12345678, probability_bps: 7525 }, { name: 'Big guarantee', amount: 10, probability_bps: 2475 }],
       prizes: [{ name: 'Win', amount: 1, probability_bps: 1000 }, { name: 'Thanks', amount: 0, probability_bps: 9000 }]
     }))
-    api.lotteryState.mockResolvedValueOnce({ user_id: 7, recharge_total: 100, earned: 10, used: 3, remaining: 7, next_recharge: 10, guarantee_every: 5, draws_until_guarantee: 2 })
+    api.lotteryState.mockResolvedValueOnce({ user_id: 7, earned: 10, bonus_chances: 10, used: 3, remaining: 7, guarantee_every: 5, draws_until_guarantee: 2 })
     const lookup = w.findAll('form')[1]!
     await lookup.get('input').setValue('7'); await lookup.trigger('submit'); await flushPromises()
     expect(w.text()).toContain(translation.global.t('qqbot.guaranteeProgress', { every: 5, count: 2 }))
@@ -551,18 +638,20 @@ describe('QQ activity pages with real translations', () => {
     await router.push('/admin/qqbot/activities')
     const w = mount(QQBotActivitiesView, { global: { plugins: [i18n(locale), router], stubs: { RouterLink: true } } })
     await flushPromises()
-    expect(w.findAll('[role="tab"]')).toHaveLength(6)
+    expect(w.findAll('[role="tab"]')).toHaveLength(7)
+    // The overview loads every module once for its status cards.
     expect(api.checkinConfig).toHaveBeenCalledTimes(1)
-    expect(api.lotteryConfig).not.toHaveBeenCalled()
-    expect(api.inviteConfig).not.toHaveBeenCalled()
+    expect(api.lotteryConfig).toHaveBeenCalledTimes(1)
+    expect(api.inviteConfig).toHaveBeenCalledTimes(1)
     expect(api.transferConfig).not.toHaveBeenCalled()
+    await w.get('#qqbot-tab-checkin').trigger('click'); await flushPromises()
     await w.get('[data-testid="min-amount"]').setValue('0.2')
     await w.get('#qqbot-tab-growth').trigger('click'); await flushPromises()
     await w.get('[data-testid="periodic-preset"]').setValue('recharge_total')
     await w.get('[data-testid="add-periodic-task"]').trigger('click')
     await w.get('[data-testid="periodic-target-0"]').setValue('25')
-    await w.get('#qqbot-growth-tab-invite').trigger('click'); await flushPromises()
-    expect(router.currentRoute.value.query).toEqual({ tab: 'growth', section: 'invite' })
+    await w.get('#qqbot-tab-invite').trigger('click'); await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ tab: 'invite' })
     await w.get('[data-testid="invite-reward"]').setValue('2.5')
     await w.get('[data-testid="invite-daily-limit"]').setValue('8')
     await w.get('[data-testid="invite-min-recharge-total"]').setValue('20')
@@ -578,13 +667,13 @@ describe('QQ activity pages with real translations', () => {
     expect(w.get('#qqbot-tab-growth').attributes('aria-selected')).toBe('true')
     await w.get('[data-testid="task-chances-0"]').setValue('3')
     await w.get('#qqbot-tab-growth').trigger('keydown', { key: 'ArrowRight' }); await flushPromises()
-    expect(w.get('#qqbot-tab-lottery').attributes('aria-selected')).toBe('true')
+    expect(w.get('#qqbot-tab-invite').attributes('aria-selected')).toBe('true')
     expect(api.lotteryConfig).toHaveBeenCalledTimes(1)
-    expect(api.checkinConfig).toHaveBeenCalledTimes(2)
-    await w.get('#qqbot-tab-lottery').trigger('keydown', { key: 'ArrowLeft' }); await flushPromises()
+    expect(api.checkinConfig).toHaveBeenCalledTimes(3)
+    await w.get('#qqbot-tab-invite').trigger('keydown', { key: 'ArrowLeft' }); await flushPromises()
     expect(w.get<HTMLInputElement>('[data-testid="periodic-target-0"]').element.value).toBe('25')
     expect((w.get('[data-testid="task-chances-0"]').element as HTMLInputElement).value).toBe('3')
-    expect(api.checkinConfig).toHaveBeenCalledTimes(2)
+    expect(api.checkinConfig).toHaveBeenCalledTimes(3)
     expect(w.find('#qqbot-tab-transfer').exists()).toBe(false)
     await w.get('#qqbot-tab-rewards').trigger('click'); await flushPromises()
     expect(w.find('[data-testid="reward-generate"]').exists()).toBe(false)
@@ -631,54 +720,69 @@ describe('QQ activity pages with real translations', () => {
       const save = isInvite ? api.saveInvite : api.saveCheckin
       const w = mount(isInvite ? QQBotInviteSettings : QQBotCheckinSettings, { global: { plugins: [translation] } })
       await flushPromises()
-      const input = w.get(isInvite ? '[data-testid="invite-recharge-window-days"]' : '[data-testid="recharge-window-days"]')
+      if (!isInvite) {
+        await w.get('[data-testid="eligibility-add-group"]').trigger('click')
+        await w.get('[data-testid="eligibility-kind-0-0"]').setValue('recharge_recent')
+      }
+      const input = w.get(isInvite ? '[data-testid="invite-recharge-window-days"]' : '[data-testid="eligibility-window-0-0"]')
       expect((input.element as HTMLInputElement).value).toBe('30')
       for (const invalid of ['', '0', '-1', '1.5', '3651']) {
         await input.setValue(invalid)
         await w.get('form').trigger('submit')
         expect(save).not.toHaveBeenCalled()
-        expect(w.get('[role="alert"]').text()).toBe(translation.global.t('qqbot.invalidRechargeWindow'))
+        expect(w.get('[role="alert"]').text()).toBe(translation.global.t(isInvite ? 'qqbot.invalidRechargeWindow' : 'qqbot.eligibility.invalid'))
       }
       for (const days of [1, 3650]) {
         await input.setValue(String(days))
         await w.get('form').trigger('submit')
         await flushPromises()
-        expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ recharge_window_days: days }))
+        expect(save).toHaveBeenLastCalledWith(expect.objectContaining(isInvite ? { recharge_window_days: days } : { eligibility: { operator: 'or', groups: [{ operator: 'and', conditions: [{ kind: 'recharge_recent', target: 1, window_days: days }] }] } }))
       }
       w.unmount()
     }
   })
-  it('redirects the old invite link to growth and falls back to check-in for unknown tabs', async () => {
+  it('shows the five operations modules and the daily budget on the overview tab', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/admin/qqbot/activities', component: QQBotActivitiesView }] })
+    await router.push('/admin/qqbot/activities')
+    const w = mount(QQBotActivitiesView, { global: { plugins: [i18n('zh'), router], stubs: { RouterLink: true } } })
+    await flushPromises()
+    expect(w.get('#qqbot-tab-overview').attributes('aria-selected')).toBe('true')
+    for (const key of ['checkin', 'growth', 'invite', 'rankings', 'lottery']) {
+      expect(w.find(`[data-testid="ops-module-${key}"]`).exists()).toBe(true)
+    }
+    expect(w.get('[data-testid="ops-module-checkin"]').text()).toContain('已开启')
+    expect(w.get('[data-testid="ops-module-lottery"]').text()).toContain('未开启')
+    expect(w.get('[data-testid="ops-budget"]').text()).toContain('每日奖励预算')
+    expect(w.get('[data-testid="ops-budget"]').text()).toContain('不限额')
+    w.unmount()
+  })
+  it('opens invite as a top-level tab and redirects old nested links', async () => {
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/admin/qqbot/activities', component: QQBotActivitiesView }] })
     await router.push('/admin/qqbot/activities?tab=invite')
     const w = mount(QQBotActivitiesView, { global: { plugins: [i18n('zh'), router], stubs: { RouterLink: true } } })
     await flushPromises()
-    expect(router.currentRoute.value.query).toEqual({ tab: 'growth', section: 'invite' })
-    expect(w.get('#qqbot-tab-growth').attributes('aria-selected')).toBe('true')
-    expect(w.get('#qqbot-growth-tab-invite').attributes('aria-selected')).toBe('true')
-    expect(w.getComponent({ name: 'RouterLink' }).props('to')).toEqual({ path: '/admin/qqbot/records', query: { tab: 'invite' } })
-    expect(api.checkinConfig).not.toHaveBeenCalled()
+    expect(router.currentRoute.value.query).toEqual({ tab: 'invite' })
+    expect(w.get('#qqbot-tab-invite').attributes('aria-selected')).toBe('true')
+    expect(w.get('[data-testid="qq-activity-records-link"]').exists()).toBe(true)
+    await router.push('/admin/qqbot/activities?tab=growth&section=invite'); await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ tab: 'invite' })
+    expect(w.get('#qqbot-tab-invite').attributes('aria-selected')).toBe('true')
     await router.push('/admin/qqbot/activities?tab=unknown'); await flushPromises()
-    expect(w.get('#qqbot-tab-checkin').attributes('aria-selected')).toBe('true')
+    expect(w.get('#qqbot-tab-overview').attributes('aria-selected')).toBe('true')
     w.unmount()
   })
-  it('redirects the old rankings link to growth and preserves its draft across tabs', async () => {
+  it('opens rankings as a top-level tab and preserves its draft across tabs', async () => {
     api.rankingConfig.mockResolvedValue({ enabled: true, rewards_enabled: false, effective_day: '', token_rewards: [{ rank: 1, reward: rewardConfig() }], amount_rewards: [] })
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/admin/qqbot/activities', component: QQBotActivitiesView }] })
     await router.push('/admin/qqbot/activities?tab=rankings')
     const w = mount(QQBotActivitiesView, { global: { plugins: [i18n('zh'), router], stubs: { RouterLink: true } } })
     await flushPromises()
-    expect(router.currentRoute.value.query).toEqual({ tab: 'growth', section: 'rankings' })
-    expect(w.get('#qqbot-tab-growth').attributes('aria-selected')).toBe('true')
-    expect(w.find('[data-testid="periodic-growth-tasks"]').exists()).toBe(false)
-    expect(w.find('form form').exists()).toBe(false)
-    expect(w.get('#qqbot-growth-panel-rankings').attributes('aria-labelledby')).toBe('qqbot-growth-tab-rankings')
-    expect(w.find('router-link-stub').exists()).toBe(false)
+    expect(router.currentRoute.value.query).toEqual({ tab: 'rankings' })
+    expect(w.get('#qqbot-tab-rankings').attributes('aria-selected')).toBe('true')
+    expect(w.find('[data-testid="qq-activity-records-link"]').exists()).toBe(false)
     await w.get('[data-testid="token_rewards-chances-0"]').setValue('6')
     await w.get('#qqbot-tab-checkin').trigger('click'); await flushPromises()
-    await w.get('#qqbot-tab-growth').trigger('click'); await flushPromises()
-    await w.get('#qqbot-growth-tab-tasks').trigger('keydown', { key: 'ArrowRight' }); await flushPromises()
-    expect(w.get('#qqbot-growth-tab-rankings').attributes('aria-selected')).toBe('true')
+    await w.get('#qqbot-tab-rankings').trigger('click'); await flushPromises()
     expect((w.get('[data-testid="token_rewards-chances-0"]').element as HTMLInputElement).value).toBe('6')
     await w.get('[data-testid="ranking-settings-form"]').trigger('submit'); await flushPromises()
     expect(api.saveRankings).toHaveBeenCalledTimes(1)
@@ -693,12 +797,11 @@ describe('QQ activity pages with real translations', () => {
     expect(w.get('#qqbot-tab-growth').text()).toBe('成长任务')
     expect(w.get('#qqbot-tab-growth').attributes('aria-selected')).toBe('true')
     expect(w.get('[role="tabpanel"]').attributes('aria-labelledby')).toBe('qqbot-tab-growth')
-    expect(w.find('router-link-stub').exists()).toBe(false)
+    expect(w.find('[data-testid="qq-activity-records-link"]').exists()).toBe(false)
     expect(w.find('[data-testid="task-chances-0"]').exists()).toBe(true)
     await w.get('#qqbot-tab-growth').trigger('keydown', { key: 'Home' }); await flushPromises()
-    expect(w.get('#qqbot-tab-checkin').attributes('aria-selected')).toBe('true')
-    expect(w.get('router-link-stub').exists()).toBe(true)
-    await w.get('#qqbot-tab-checkin').trigger('keydown', { key: 'End' }); await flushPromises()
+    expect(w.get('#qqbot-tab-overview').attributes('aria-selected')).toBe('true')
+    await w.get('#qqbot-tab-overview').trigger('keydown', { key: 'End' }); await flushPromises()
     expect(w.get('#qqbot-tab-rewards').attributes('aria-selected')).toBe('true')
     w.unmount()
   })
@@ -707,6 +810,7 @@ describe('QQ activity pages with real translations', () => {
     await router.push('/admin/qqbot/activities')
     const w = mount(QQBotActivitiesView, { global: { plugins: [i18n('zh'), router], stubs: { RouterLink: true } } })
     await flushPromises()
+    await w.get('#qqbot-tab-checkin').trigger('click'); await flushPromises()
     await w.get('[data-testid="min-amount"]').setValue('0.3')
     await w.get('[data-testid="streak-chances"]').setValue('2')
     await w.get('[data-testid="streak-days"]').setValue('5')

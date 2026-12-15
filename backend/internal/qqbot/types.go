@@ -35,7 +35,6 @@ type Config struct {
 	AllowedGroups            []string                 `json:"allowed_groups"`
 	PriceNotifications       PriceNotificationConfig  `json:"price_notifications"`
 	CustomCommands           []CustomCommand          `json:"custom_commands"`
-	GroupAdmins              []GroupAdmin             `json:"group_admins"`
 	BaseURL                  string                   `json:"base_url"`
 	APIKey                   string                   `json:"api_key"`
 	APIKeySet                bool                     `json:"api_key_set"`
@@ -78,7 +77,7 @@ type Config struct {
 }
 
 func DefaultConfig() Config {
-	return Config{NotificationQuietHours: QuietHours{StartHour: 23, EndHour: 8}, Moderation: DefaultModerationConfig(), HealthNotifications: DefaultHealthNotificationConfig(), Autonomous: DefaultAutonomousConfig(), PriceNotifications: PriceNotificationConfig{Scheduled: true, Groups: []string{}}, AllowedGroups: []string{}, CustomCommands: []CustomCommand{}, GroupAdmins: []GroupAdmin{}, ChatProtocol: "chat_completions", ImageSize: "1024x1024",
+	return Config{NotificationQuietHours: QuietHours{StartHour: 23, EndHour: 8}, Moderation: DefaultModerationConfig(), HealthNotifications: DefaultHealthNotificationConfig(), Autonomous: DefaultAutonomousConfig(), PriceNotifications: PriceNotificationConfig{Scheduled: true, Groups: []string{}}, AllowedGroups: []string{}, CustomCommands: []CustomCommand{}, ChatProtocol: "chat_completions", ImageSize: "1024x1024",
 		SystemPrompt:    "你是 CTAV 群助手。用简洁、友好的中文回答。签到、绑定和奖励由固定指令处理，你不能修改账户或余额。",
 		MaxOutputTokens: 2048, HistoryMessages: 12, DailyChatLimit: 30, DailyImageLimit: 2,
 		TotalDailyChatLimit: 500, TotalDailyImageLimit: 20, CooldownSeconds: 5, InviteDailyLimit: 10,
@@ -111,6 +110,7 @@ type Payload struct {
 	Data json.RawMessage `json:"d"`
 }
 type Event struct {
+	PetSandbox       *bool            `json:"pet_sandbox,omitempty"`
 	HelpAction       string           `json:"help_action,omitempty"`
 	ID               string           `json:"id"`
 	GroupID          string           `json:"group_openid"`
@@ -126,10 +126,11 @@ type Event struct {
 		MessageID string `json:"message_id"`
 	} `json:"message_reference"`
 	Author struct {
-		MemberRole string `json:"member_role"`
-		MemberID   string `json:"member_openid"`
-		Username   string `json:"username"`
-		Bot        bool   `json:"bot"`
+		MemberRole     string `json:"member_role"`
+		MemberID       string `json:"member_openid"`
+		Username       string `json:"username"`
+		MemberNickname string `json:"member_nickname,omitempty"`
+		Bot            bool   `json:"bot"`
 	} `json:"author"`
 	ApplySource   string `json:"apply_source"`
 	InvitedBy     string `json:"invited_by"`
@@ -197,10 +198,12 @@ func (m Message) MarshalJSON() ([]byte, error) {
 }
 
 type Job struct {
+	MemberName      string          `json:"member_name,omitempty"`
 	AutonomousData  json.RawMessage `json:"autonomous_data,omitempty"`
 	SiteQuery       json.RawMessage `json:"site_query,omitempty"`
 	ImageDecision   json.RawMessage `json:"image_decision,omitempty"`
 	ChatExecution   json.RawMessage `json:"chat_execution,omitempty"`
+	PetReply        bool            `json:"-"`
 	TransientReply  bool            `json:"-"`
 	TriggerReason   string          `json:"trigger_reason"`
 	DecisionReason  string          `json:"decision_reason"`
@@ -234,6 +237,7 @@ type Binding struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 type BindRequest struct {
+	GroupName string    `json:"group_name,omitempty"`
 	Code      string    `json:"code,omitempty"`
 	MemberID  string    `json:"member_id"`
 	GroupID   string    `json:"group_id"`

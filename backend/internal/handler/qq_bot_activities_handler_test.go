@@ -37,8 +37,8 @@ func TestQQCheckinAdminReadReturnsPrivateDistribution(t *testing.T) {
 	require.Equal(t, &qqbot.CheckinRewardDistribution{Bands: []qqbot.CheckinRewardBand{
 		{EndBPS: 5000, ProbabilityBPS: 6525}, {EndBPS: 7500, ProbabilityBPS: 2475}, {EndBPS: 10000, ProbabilityBPS: 1000},
 	}}, result.Data.RewardDistribution)
-	require.Len(t, result.Data.Growth.PeriodicTasks, 1)
-	require.True(t, result.Data.Growth.PeriodicTasks[0].LiveLotteryRecharge)
+	require.Empty(t, result.Data.Growth.PeriodicTasks)
+	require.NotContains(t, w.Body.String(), "live_lottery_recharge")
 	require.Equal(t, qqbot.CheckinSectionVersion(result.Data, "periodic_tasks"), w.Header().Get("X-QQBot-periodic_tasks-Version"))
 	require.NoError(t, mock.ExpectationsWereMet())
 }
@@ -69,6 +69,11 @@ func TestQQActivitiesRequireAdminAndValidateBeforeWrites(t *testing.T) {
 			{"PUT", "/rankings", `{"amount_rewards":[{"rank":1,"reward":{"type":"balance","amount":1001}}]}`},
 			{"PUT", "/checkin", `{"min_amount":2,"max_amount":1}`},
 			{"PUT", "/checkin", `{"streak_days":-1}`},
+			{"PUT", "/checkin", `{"eligibility":{"operator":"xor","groups":[]}}`},
+			{"PUT", "/checkin", `{"eligibility":{"operator":"and"}}`},
+			{"PUT", "/checkin", `{"eligibility":{"operator":"and","groups":[{"operator":"and","conditions":[{"kind":"usage_count","target":1.5}]}]}}`},
+			{"PUT", "/checkin", `{"eligibility":{"operator":"or","groups":[{"operator":"and","conditions":[{"kind":"recharge_recent","target":10,"window_days":1.5}]}]}}`},
+			{"PUT", "/checkin", `{"eligibility":{"operator":"or","groups":[{"operator":"and","conditions":[{"kind":"recharge_recent","target":10,"window_days":3651}]}]}}`},
 			{"PUT", "/checkin", `{"reward_distribution":{"lower_half_bps":7000,"next_quarter_bps":2000,"upper_quarter_bps":2000}}`},
 			{"PUT", "/checkin", `{"reward_distribution":{"lower_half_bps":-1,"next_quarter_bps":10000,"upper_quarter_bps":1}}`},
 			{"PUT", "/checkin", `{"reward_distribution":{"lower_half_bps":1234.5,"next_quarter_bps":4321,"upper_quarter_bps":4444.5}}`},
@@ -81,10 +86,10 @@ func TestQQActivitiesRequireAdminAndValidateBeforeWrites(t *testing.T) {
 			{"PUT", "/checkin", `{"growth":{"tasks":[{"id":"bad","name":"Invalid task","kind":"usage_count","target":1.5,"chances":1,"enabled":true}]}}`},
 			{"PUT", "/checkin", `{"growth":{"tasks":[{"id":"bad","name":"Invalid task","kind":"recharge_total","target":1.001,"chances":1,"enabled":true}]}}`},
 			{"PUT", "/checkin", `{"min_amount":0.1,"max_amount":0.5,"min_recharge_30d":0.001}`},
-			{"PUT", "/lottery", `{"enabled":true,"recharge_step":0}`},
-			{"PUT", "/lottery", `{"title":"test","recharge_step":10,"chances_per_step":1,"prizes":[{"name":"normal","amount":0,"probability_bps":10000}],"guarantee_enabled":true,"guarantee_every":0}`},
-			{"PUT", "/lottery", `{"title":"test","recharge_step":10,"chances_per_step":1,"prizes":[{"name":"normal","amount":0,"probability_bps":10000}],"guarantee_enabled":true,"guarantee_every":1.5}`},
-			{"PUT", "/lottery", `{"title":"test","recharge_step":10,"chances_per_step":1,"prizes":[{"name":"normal","amount":0,"probability_bps":10000}],"guarantee_enabled":true,"guarantee_every":10,"guarantee_prizes":[{"name":"invalid","amount":0,"probability_bps":10000}]}`},
+			{"PUT", "/lottery", `{"enabled":true,"prizes":[]}`},
+			{"PUT", "/lottery", `{"title":"test","prizes":[{"name":"normal","amount":0,"probability_bps":10000}],"guarantee_enabled":true,"guarantee_every":0}`},
+			{"PUT", "/lottery", `{"title":"test","prizes":[{"name":"normal","amount":0,"probability_bps":10000}],"guarantee_enabled":true,"guarantee_every":1.5}`},
+			{"PUT", "/lottery", `{"title":"test","prizes":[{"name":"normal","amount":0,"probability_bps":10000}],"guarantee_enabled":true,"guarantee_every":10,"guarantee_prizes":[{"name":"invalid","amount":0,"probability_bps":10000}]}`},
 			{"PUT", "/invite", `{"invite_reward":-1,"invite_daily_limit":10}`},
 			{"PUT", "/invite", `{"invite_reward":1001,"invite_daily_limit":10}`},
 			{"PUT", "/invite", `{"invite_reward":1,"invite_daily_limit":100001}`},

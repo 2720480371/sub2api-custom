@@ -39,8 +39,6 @@ const (
 const (
 	// defaultMaxPendingOrders and defaultOrderTimeoutMin are defined in
 	// payment_config_service.go alongside other payment configuration defaults.
-	paymentGraceMinutes = 5
-
 	defaultPageSize    = 20
 	maxPageSize        = 100
 	topUsersLimit      = 10
@@ -71,6 +69,12 @@ func generateRandomString(n int) string {
 }
 
 type CreateOrderRequest struct {
+	BinancePayRate  string
+	binancePayQuote *BinancePaymentDetails
+	USDTProviderID  int64
+	USDTNetwork     string
+	USDTRate        string
+	usdtQuote       *USDTOrderDetails
 	CouponID        int64
 	couponQuote     *CouponQuote
 	UserID          int64
@@ -90,6 +94,7 @@ type CreateOrderRequest struct {
 }
 
 type CreateOrderResponse struct {
+	ReusedOrder                   bool                            `json:"reused_order,omitempty"`
 	OrderID                       int64                           `json:"order_id"`
 	Amount                        float64                         `json:"amount"`
 	PayAmount                     float64                         `json:"pay_amount"`
@@ -190,6 +195,7 @@ type TopUsersByCurrency map[string][]TopUserStat
 // --- Service ---
 
 type PaymentService struct {
+	binanceRate              binancePayRateCache
 	providerMu               sync.Mutex
 	providersLoaded          bool
 	entClient                *dbent.Client

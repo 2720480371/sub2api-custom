@@ -32,7 +32,7 @@ func lotteryBatchTotals(t *testing.T, db *sql.DB, uid int64, wantDraws int, want
 
 func TestLotteryBatchAdvancesLifetimeGuaranteeAndReplaysImmutableResult(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, cfg := lotteryFixture(t, 80)
+	s, db, c, uid, cfg := lotteryFixture(t, 8)
 	cfg.GuaranteeEnabled, cfg.GuaranteeEvery = true, 3
 	cfg.GuaranteePrizes = []LotteryPrize{{Name: "guaranteed", Amount: 5, ProbabilityBPS: 10000}}
 	require.NoError(t, s.SaveLotteryConfig(ctx, cfg))
@@ -45,7 +45,7 @@ func TestLotteryBatchAdvancesLifetimeGuaranteeAndReplaysImmutableResult(t *testi
 	require.Contains(t, result, "win")
 	require.Contains(t, result, "guaranteed")
 	require.Contains(t, result, "保底")
-	require.Contains(t, result, "剩余抽奖次数：2 次")
+	require.Contains(t, result, "剩余抽奖：2 次")
 	require.Contains(t, result, "距保底 3 次")
 	lotteryBatchTotals(t, db, uid, 6, 14)
 	state, err := s.LotteryState(ctx, uid)
@@ -89,7 +89,7 @@ func TestLotteryBatchAdvancesLifetimeGuaranteeAndReplaysImmutableResult(t *testi
 
 func TestLotteryBatchInsufficientChancesDoNotPartiallyDraw(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, _ := lotteryFixture(t, 20)
+	s, db, c, uid, _ := lotteryFixture(t, 2)
 	result, err := s.drawLotteryCount(ctx, c, Job{ID: "too-many", GroupID: "group", MemberID: "member"}, 3)
 	require.NoError(t, err)
 	require.Contains(t, result, "抽奖次数不足")
@@ -114,7 +114,7 @@ func TestLotteryBatchInsufficientChancesDoNotPartiallyDraw(t *testing.T) {
 
 func TestLotteryBatchZeroPrizesConsumeChancesAndPreserveFractionalRewards(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, cfg := lotteryFixture(t, 50)
+	s, db, c, uid, cfg := lotteryFixture(t, 5)
 	cfg.Prizes = []LotteryPrize{{Name: "谢谢参与", Amount: 0, ProbabilityBPS: 10000}}
 	cfg.GuaranteeEnabled, cfg.GuaranteeEvery = true, 2
 	cfg.GuaranteePrizes = []LotteryPrize{{Name: "保底奖励", Amount: .12345678, ProbabilityBPS: 10000}}
@@ -123,9 +123,9 @@ func TestLotteryBatchZeroPrizesConsumeChancesAndPreserveFractionalRewards(t *tes
 	require.NoError(t, err)
 	require.Contains(t, result, "谢谢参与 × 3")
 	require.Contains(t, result, "保底奖励 × 2")
-	require.Contains(t, result, "合计奖励额度：USD 0.25")
-	require.Contains(t, result, "剩余抽奖次数：0 次")
-	require.Contains(t, result, "本次触发保底抽奖 2 次")
+	require.Contains(t, result, "合计到账：USD 0.25")
+	require.Contains(t, result, "剩余抽奖：0 次")
+	require.Contains(t, result, "触发保底 2 次")
 	state, err := s.LotteryState(ctx, uid)
 	require.NoError(t, err)
 	require.Equal(t, int64(5), state.Used)
@@ -148,7 +148,7 @@ func TestLotteryBatchZeroPrizesConsumeChancesAndPreserveFractionalRewards(t *tes
 
 func TestLotteryBatchFailureRollsBackEarlierDrawsAndGuaranteeProgress(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, cfg := lotteryFixture(t, 50)
+	s, db, c, uid, cfg := lotteryFixture(t, 5)
 	cfg.GuaranteeEnabled, cfg.GuaranteeEvery = true, 3
 	cfg.GuaranteePrizes = []LotteryPrize{{Name: "guaranteed", Amount: 5, ProbabilityBPS: 10000}}
 	require.NoError(t, s.SaveLotteryConfig(ctx, cfg))
@@ -179,7 +179,7 @@ func TestLotteryBatchFailureRollsBackEarlierDrawsAndGuaranteeProgress(t *testing
 
 func TestLotteryBatchConcurrentRequestsAndDuplicateMessagesCannotOverspend(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, _ := lotteryFixture(t, 70)
+	s, db, c, uid, _ := lotteryFixture(t, 7)
 	s2 := New(db, testEncryptor{}, true, nil)
 	type outcome struct {
 		text string
@@ -228,7 +228,7 @@ func TestLotteryBatchCommandRoutesCountAndKeepsDefaultSingleDraw(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			s, db, c, uid, _ := lotteryFixture(t, 200)
+			s, db, c, uid, _ := lotteryFixture(t, 20)
 			var replies []string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
@@ -256,7 +256,7 @@ func TestLotteryBatchCommandRoutesCountAndKeepsDefaultSingleDraw(t *testing.T) {
 			batch := enqueue("batch-command", "抽奖 5")
 			s.runOne(ctx)
 			require.Len(t, replies, 1)
-			require.Contains(t, replies[0], "剩余抽奖次数：15 次")
+			require.Contains(t, replies[0], "剩余抽奖：15 次")
 			var kind, persisted string
 			require.NoError(t, db.QueryRow(`SELECT kind,result_text FROM qq_bot_jobs WHERE message_id='batch-command'`).Scan(&kind, &persisted))
 			require.Equal(t, "lottery", kind)
@@ -277,7 +277,7 @@ func TestLotteryBatchCommandRoutesCountAndKeepsDefaultSingleDraw(t *testing.T) {
 			enqueue("max-command", "抽奖 10")
 			s.runOne(ctx)
 			require.Len(t, replies, 7)
-			require.Contains(t, replies[len(replies)-1], "剩余抽奖次数：4 次")
+			require.Contains(t, replies[len(replies)-1], "剩余抽奖：4 次")
 			lotteryBatchTotals(t, db, uid, 16, 16)
 
 			// Once its job is pruned, the message still returns the original whole batch.

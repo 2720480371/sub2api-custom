@@ -23,20 +23,17 @@ func couponFixture(t *testing.T, db *sql.DB) int64 {
 	require.NoError(t, err)
 	return id
 }
-func TestCouponCheckinGrowthAndWallet(t *testing.T) {
-	cmd, arg := command("我的优惠券 2")
-	require.Equal(t, "我的优惠券", cmd)
-	require.Equal(t, "2", arg)
+func TestCouponCheckinGrowthAndRewards(t *testing.T) {
 	ctx := context.Background()
 	db := testDB(t)
 	s := savedBot(t, db)
 	uid := user(t, db)
-	bind(t, db, uid, "member")
 	tid := couponFixture(t, db)
 	c, err := s.Config(ctx)
 	require.NoError(t, err)
 	cfg := CheckinConfig{Enabled: true, CouponTemplateID: tid, CouponQuantity: 1, StreakDays: 1, StreakReward: &GrowthReward{Type: "coupon", CouponTemplateID: tid, Quantity: 1}, Growth: GrowthConfig{Tasks: []GrowthTask{{ID: "bind_coupon", Name: "绑定送券", Kind: "binding", Target: 1, Enabled: true, Reward: &GrowthReward{Type: "coupon", CouponTemplateID: tid, Quantity: 2}}}}}
 	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
+	bind(t, db, uid, "member")
 	j := Job{GroupID: "group", MemberID: "member"}
 	result, err := s.reward(ctx, c, j, "checkin")
 	require.NoError(t, err)
@@ -55,10 +52,6 @@ func TestCouponCheckinGrowthAndWallet(t *testing.T) {
 		require.Equal(t, tid, r.CouponTemplateID)
 		require.Equal(t, "fulfilled", r.Status)
 	}
-	wallet, err := s.myCoupons(ctx, c, j, "")
-	require.NoError(t, err)
-	require.Contains(t, wallet, "满100减10")
-	require.Contains(t, wallet, "不可叠加充值阶梯优惠")
 	history, err := s.ListActivityRecords(ctx, "checkin", "", 1, 20)
 	require.NoError(t, err)
 	require.Len(t, history.Items, 1)
@@ -66,16 +59,12 @@ func TestCouponCheckinGrowthAndWallet(t *testing.T) {
 	require.Equal(t, tid, history.Items[0].CouponTemplateID)
 	totals, err := s.myRewards(ctx, c, j)
 	require.NoError(t, err)
-	require.Contains(t, totals, "累计 4 张，当前可用 4 张")
+	require.Equal(t, 4, totals.CouponTotal)
+	require.Equal(t, 4, totals.CouponAvailable)
 	require.Contains(t, siteCheckinRules(cfg), "充值优惠券 × 1")
 	preview, err := s.PreviewActivities(ctx, uid)
 	require.NoError(t, err)
 	require.Contains(t, preview.CheckinRule, "充值优惠券 × 1")
-	other := user(t, db)
-	bind(t, db, other, "other")
-	wallet, err = s.myCoupons(ctx, c, Job{MemberID: "other"}, "")
-	require.NoError(t, err)
-	require.NotContains(t, wallet, "满100减10")
 	_, err = db.Exec(`UPDATE recharge_coupon_templates SET enabled=false WHERE id=$1`, tid)
 	require.NoError(t, err)
 	require.Error(t, s.SaveCheckinConfig(ctx, cfg))
@@ -129,7 +118,7 @@ func TestCouponOnlyInviteIdempotency(t *testing.T) {
 }
 func TestCouponLotteryAtomicReplayAndCap(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, cfg := lotteryFixture(t, 100)
+	s, db, c, uid, cfg := lotteryFixture(t, 10)
 	tid := couponFixture(t, db)
 	cfg.Prizes = []LotteryPrize{{Name: "coupon", CouponTemplateID: tid, CouponQuantity: 2, ProbabilityBPS: 10000}}
 	require.NoError(t, s.SaveLotteryConfig(ctx, cfg))
@@ -224,7 +213,7 @@ func TestCouponRankingAndAdminBatchConcurrency(t *testing.T) {
 
 func TestCouponPeriodicMilestoneAndGuaranteedRewards(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, lottery := lotteryFixture(t, 100)
+	s, db, c, uid, lottery := lotteryFixture(t, 10)
 	insightsUsageTable(t, db)
 	tid := couponFixture(t, db)
 	reward := GrowthReward{Type: "coupon", CouponTemplateID: tid, Quantity: 1}
@@ -240,6 +229,7 @@ func TestCouponPeriodicMilestoneAndGuaranteedRewards(t *testing.T) {
 	_, err = s.reward(ctx, c, Job{GroupID: "group", MemberID: "member"}, "checkin")
 	require.NoError(t, err)
 	rankingUsage(t, db, uid, 1000, "25", time.Now().Add(-time.Minute))
+	rankingUsage(t, db, uid, 1000, "25", time.Now())
 	_, n, err := s.processGrowthTasks(ctx, c, Job{GroupID: "group", MemberID: "member"}, time.Now(), true)
 	require.NoError(t, err)
 	require.Equal(t, 2, n)

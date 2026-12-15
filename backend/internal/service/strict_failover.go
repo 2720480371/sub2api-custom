@@ -90,7 +90,7 @@ func (s *adminServiceImpl) validateStrictFailover(ctx context.Context, groupID i
 	}
 	members := map[int64]bool{}
 	for _, a := range accounts {
-		if openAIStickyAccountMatchesGroup(a, &groupID) {
+		if a.matchesSchedulingGroup(&groupID) {
 			members[a.ID] = true
 		}
 	}
@@ -270,7 +270,7 @@ func prepareStrictFailover(ctx context.Context, group *Group, repo AccountReposi
 			}
 			for j := range members {
 				a := &members[j]
-				if _, configured := assigned[a.ID]; configured || !openAIStickyAccountMatchesGroup(a, &group.ID) {
+				if _, configured := assigned[a.ID]; configured || !a.matchesSchedulingGroup(&group.ID) {
 					continue
 				}
 				assigned[a.ID] = struct{}{}
@@ -307,7 +307,7 @@ func prepareStrictFailover(ctx context.Context, group *Group, repo AccountReposi
 				// A terminal profit veto is also a deterministic request-local
 				// exclusion. Re-evaluate fresh DB data instead of treating it as
 				// unknown upstream health or persisting a health restriction.
-				if reason == "" && a != nil && openAIStickyAccountMatchesGroup(a, &group.ID) {
+				if reason == "" && a != nil && a.matchesSchedulingGroup(&group.ID) {
 					_, reason = openAIProfitControlVetoReason(ctx, a)
 				}
 				if reason == "" {
@@ -318,7 +318,7 @@ func prepareStrictFailover(ctx context.Context, group *Group, repo AccountReposi
 				switch {
 				case a == nil:
 					reason = "deleted"
-				case !openAIStickyAccountMatchesGroup(a, &group.ID):
+				case !a.matchesSchedulingGroup(&group.ID):
 					reason = "removed_from_group"
 				case !a.IsSchedulableForModelWithContext(ctx, model):
 					reason = strictAccountUnavailableReason(ctx, a, model)
@@ -405,10 +405,10 @@ func (s *OpenAIGatewayService) prepareOpenAIStrictFailover(ctx context.Context, 
 	ctx = s.withOpenAIQuotaAutoPauseContext(ctx)
 	parents := map[int64]*Account{}
 	return prepareStrictFailover(ctx, g, s.accountRepo, excluded, model, func(a *Account) (string, error) {
-		if a.Platform != NormalizeOpenAICompatiblePlatform(platform) {
+		if !openAISchedulingPlatformMatchesAccount(ctx, a, platform) {
 			return "platform_mismatch", nil
 		}
-		if !supportsOpenAIRequestModel(a, model, compact) {
+		if !openAISchedulingModelSupported(ctx, a, model, compact) {
 			return "model_not_supported", nil
 		}
 		if !accountSupportsOpenAICapabilities(a, capability, imageCapability) || (compact && openAICompactSupportTier(a) == 0) {
@@ -436,7 +436,7 @@ func (s *OpenAIGatewayService) prepareOpenAIStrictFailover(ctx context.Context, 
 			}
 		}
 		if source, ok := CompositeRouteSourceFromContext(ctx); ok && source == CompositeRouteSourceAccount {
-			if publicModel, ok := RequestedPublicModelFromContext(ctx); ok && !explicitModelMappingClaims(*a, publicModel) {
+			if publicModel, ok := RequestedPublicModelFromContext(ctx); ok && !CompositeAccountMeetsClaimTier(ctx, a, publicModel) {
 				return "account_model_not_owned", nil
 			}
 		}
@@ -468,10 +468,10 @@ func (s *GatewayService) prepareGatewayStrictFailover(ctx context.Context, group
 		}
 	}
 	return prepareStrictFailover(ctx, g, s.accountRepo, excluded, model, func(a *Account) (string, error) {
-		if a.Platform != platform && (!mixed || a.Platform != PlatformAntigravity || !a.IsMixedSchedulingEnabled()) {
+		if !s.gatewaySchedulingPlatformMatchesAccount(ctx, a, platform, mixed) {
 			return "platform_mismatch", nil
 		}
-		if model != "" && !s.isModelSupportedByAccountWithContext(ctx, a, model) {
+		if model != "" && !s.gatewaySchedulingModelSupported(ctx, a, model) {
 			return "model_not_supported", nil
 		}
 		if g.RequirePrivacySet && !a.IsPrivacySet() {
@@ -496,13 +496,13 @@ func (s *OpenAIGatewayService) ValidateStrictFailoverBoundAccount(ctx context.Co
 	// Recheck primary availability on every turn: a recovered strict primary
 	// requires reconnection, while an exhausted primary may retain its fallback.
 	source := strictGroupFromContext(ctx, groupID)
-	if source != nil && source.FallbackGroupIDOnUnavailable != nil && !openAIStickyAccountMatchesGroup(account, groupID) {
+	if source != nil && source.FallbackGroupIDOnUnavailable != nil && !account.matchesSchedulingGroup(groupID) {
 		if err == nil && source.StrictFailover.Enabled {
 			return ErrStrictFailoverOwnerBound
 		}
 		if err == nil || errors.Is(err, errStrictFailoverAllUnavailable) {
 			target, loadErr := s.loadFallbackGroup(ctx, *source.FallbackGroupIDOnUnavailable)
-			if loadErr != nil || target == nil || !target.IsActive() || target.Platform != source.Platform || !openAIStickyAccountMatchesGroup(account, &target.ID) {
+			if loadErr != nil || target == nil || !target.IsActive() || target.Platform != source.Platform || !account.matchesSchedulingGroup(&target.ID) {
 				return ErrStrictFailoverUnconfirmed
 			}
 			selectedCtx, err = s.prepareOpenAIStrictFailover(withAccountFallbackGroup(ctx, source, target), &target.ID, nil, model, account.Platform, capability, "", false, transport)

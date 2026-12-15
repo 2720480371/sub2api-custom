@@ -103,15 +103,16 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	})
 	exec(`INSERT INTO account_groups(account_id,group_id) VALUES($1,$4),($1,$5),($2,$5),($3,$4),($3,$5)`, both, private, imageOnly, g1, g2)
 	// Shared API-key accounts must pass the same two checks as direct OAuth accounts.
-	exec(`UPDATE accounts SET type='apikey', credentials='{"api_key":"fixture-only"}' WHERE id=$1`, both)
+	exec(`UPDATE accounts SET type='apikey', rate_multiplier=0.25, credentials='{"api_key":"fixture-only"}' WHERE id=$1`, both)
 	exec(`UPDATE accounts SET credentials = credentials || '{"model_mapping":{"gpt-image-1":"gpt-image-1"}}'::jsonb WHERE id=$1`, imageOnly)
 	exec(`UPDATE groups SET model_allowlist='{"enabled":true,"models":["gpt-6.2-astra","gpt-6.2-sol"]}' WHERE id=$1`, g1)
 	exec(`UPDATE groups SET model_allowlist='{"enabled":true,"models":["gpt-6.2-astra"]}' WHERE id=$1`, g2)
+	exec(`UPDATE groups SET model_pricing='[{"models":["gpt-6.2-astra"],"input_price":0.00001,"output_price":0.00002}]' WHERE id=$1`, g1)
 	plans := repository.NewScheduledTestPlanRepository(db)
 	results := repository.NewScheduledTestResultRepository(db)
-	svc := service.ProvideScheduledTestService(plans, results, repository.NewScheduledTestDefinitionRepository(db))
 	cfg := &config.Config{}
 	accounts := repository.NewAccountRepository(client, db, nil)
+	svc := service.ProvideScheduledTestService(plans, results, repository.NewScheduledTestDefinitionRepository(db), accounts)
 	correct := intelligenceTestReply{http.StatusOK, "21"}
 	wrong := intelligenceTestReply{http.StatusOK, "19"}
 	art := intelligenceTestReply{http.StatusOK, `<html><body><svg><circle r="10"/></svg></body></html>`}
@@ -120,7 +121,8 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 		both:    {correct, art, limited, limited, limited},
 		private: {wrong, correct, art, correct, art},
 	}}
-	at := service.ProvideAccountTestService(accounts, repository.NewQualityOperationsRepository(db), nil, nil, nil, nil, up, cfg, nil, nil, service.NewSettingService(repository.NewSettingRepository(client), cfg), nil)
+	pricing := service.NewModelPricingResolver(nil, service.NewBillingService(cfg, nil))
+	at := service.ProvideAccountTestService(accounts, repository.NewQualityOperationsRepository(db), pricing, nil, nil, nil, nil, up, cfg, nil, nil, service.NewSettingService(repository.NewSettingRepository(client), cfg), nil)
 	t.Cleanup(at.StopAstraScheduling)
 	runner := service.NewScheduledTestRunnerService(plans, svc, at, accounts, nil, cfg)
 	t.Cleanup(runner.Stop)
@@ -187,6 +189,13 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	counts := map[int64]int{both: up.calls[both], private: up.calls[private], imageOnly: up.calls[imageOnly]}
 	up.mu.Unlock()
 	require.Equal(t, map[int64]int{both: 2, private: 1, imageOnly: 0}, counts, "%+v", overview)
+	// Each upstream call has one site-funded usage row, including the failed intelligence check.
+	require.EqualValues(t, 3, id(`SELECT count(*) FROM usage_logs WHERE account_id=ANY($1)`, pq.Array([]int64{both, private})))
+	require.EqualValues(t, 2, id(`SELECT count(*) FROM usage_logs WHERE account_id=$1 AND group_id=$2 AND inbound_endpoint='/internal/channel-quality'
+ AND billing_mode='token' AND input_tokens=20 AND input_cost=0.0002 AND output_tokens=10 AND output_cost=0.0002
+ AND COALESCE(account_stats_cost,total_cost)*account_rate_multiplier=0.0001 AND actual_cost=0 AND user_id IS NULL AND api_key_id IS NULL`, both, g1))
+	require.EqualValues(t, 1, id(`SELECT count(*) FROM usage_logs WHERE account_id=$1 AND group_id=$2 AND inbound_endpoint='/internal/channel-quality'
+ AND total_cost>0 AND actual_cost=0 AND user_id IS NULL AND api_key_id IS NULL`, private, g2))
 	// The plan has run and the administrator already sees the results. User
 	// publication is a separate setting that must be explicitly enabled.
 	settings := admin.NewSettingHandler(service.NewSettingService(repository.NewSettingRepository(client), cfg), nil, nil, nil, nil, nil, nil)
@@ -219,8 +228,7 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	publicRound, err := pub.PublicIntelligenceRounds(ctx, user, g1, "")
 	require.NoError(t, err)
 	require.Len(t, publicRound, 1)
-	require.Equal(t, "pass", publicRound[0].Verdict)
-	require.Equal(t, 1, publicRound[0].Accounts)
+	require.Equal(t, "pass", publicRound[0].State)
 	hidden, err := pub.PublicIntelligenceRounds(ctx, user, g2, "")
 	require.NoError(t, err)
 	require.Empty(t, hidden)
@@ -228,20 +236,19 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	merged, err := pub.PublicIntelligenceRounds(ctx, user, g2, "")
 	require.NoError(t, err)
 	require.Len(t, merged, 1)
-	require.Equal(t, 2, merged[0].Accounts)
-	require.Equal(t, 1, merged[0].Counts.Pass)
-	require.Equal(t, 1, merged[0].Counts.Degraded)
-	require.Equal(t, "degraded", merged[0].Verdict)
+	require.Equal(t, "pass", merged[0].State)
 	var artwork int64
 	for _, r := range overview.Results {
 		if r.AccountID == both {
 			artwork = r.ResultID
 		}
 	}
-	_, err = pub.PublicIntelligenceArtwork(ctx, user, g2, artwork)
+	detail, err := pub.PublicIntelligenceRoundDetails(ctx, user, g2, "", merged[0].ID)
 	require.NoError(t, err)
+	require.Len(t, detail.Samples, 1)
+	require.Contains(t, detail.Samples[0].OutputHTML, "<svg")
 	exec(`DELETE FROM user_allowed_groups WHERE user_id=$1 AND group_id=$2`, user, g2)
-	_, err = pub.PublicIntelligenceArtwork(ctx, user, g2, artwork)
+	_, err = pub.PublicIntelligenceRoundDetails(ctx, user, g2, "", merged[0].ID)
 	require.ErrorIs(t, err, sql.ErrNoRows)
 	// An administrator can correct the automatically accepted artwork. Both
 	// the same public round and this target's scheduling reflect the decision.
@@ -252,12 +259,12 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	require.Equal(t, "invalid drawing", veto.ReviewReason)
 	reviewed, err := pub.PublicIntelligenceRounds(ctx, user, g1, "")
 	require.NoError(t, err)
-	require.Equal(t, "degraded", reviewed[0].Verdict)
+	require.Equal(t, "degraded", reviewed[0].State)
 	require.EqualValues(t, 1, id(`SELECT count(*) FROM accounts WHERE id=$1 AND status='quality_paused'`, both))
 	require.NoError(t, svc.ReviewIntelligenceArt(ctx, artwork, user, "pass", "corrected review"))
 	corrected, err := pub.PublicIntelligenceRounds(ctx, user, g1, "")
 	require.NoError(t, err)
-	require.Equal(t, "pass", corrected[0].Verdict)
+	require.Equal(t, "pass", corrected[0].State)
 	require.EqualValues(t, 1, id(`SELECT count(*) FROM accounts WHERE id=$1 AND status='active'`, both))
 	require.EqualValues(t, 1, id(`SELECT count(*) FROM accounts WHERE id=$1 AND status='quality_paused'`, private))
 	require.EqualValues(t, 3, id(`SELECT count(*) FROM quality_probe_attempts WHERE intelligence_probe AND account_id=ANY($1)`, pq.Array([]int64{both, private, imageOnly})))
@@ -327,4 +334,109 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	require.NoError(t, svc.ReleaseIntelligenceHold(ctx, plan.ID, both, plan.ModelID, user))
 	require.NoError(t, results.PruneOldResults(ctx, plan.ID, 0))
 	require.Zero(t, id(`SELECT count(*) FROM scheduled_test_results WHERE id=$1`, limitedRound.ResultID))
+
+	router.GET("/admin/intelligence/workflow", handler.GetIntelligenceWorkflow)
+	router.PUT("/admin/intelligence/workflow", handler.SetIntelligenceWorkflow)
+	workflowRequest := func(method string, body any, status int) service.IntelligenceWorkflow {
+		t.Helper()
+		payload, err := json.Marshal(body)
+		require.NoError(t, err)
+		req := httptest.NewRequest(method, "/admin/intelligence/workflow", strings.NewReader(string(payload)))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, status, w.Code, w.Body.String())
+		var response struct{ Data service.IntelligenceWorkflow }
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		return response.Data
+	}
+	t.Cleanup(func() { exec(`DELETE FROM settings WHERE key='intelligence_monitoring_workflow'`) })
+	initial := workflowRequest(http.MethodGet, nil, 200)
+	require.Len(t, initial.Questions, 2)
+	require.Equal(t, "candy", initial.Questions[0].ID)
+	require.Contains(t, initial.Questions[1].Prompt, "自行车")
+	require.Equal(t, http.StatusOK, visibilityRequest(http.MethodPut, `{"enabled":true}`).Code)
+	picture := initial.Questions[1]
+	picture.Prompt = "请画摩托车"
+	number := initial.Questions[0]
+	answer := float64(7)
+	custom := service.IntelligenceQuestion{ID: "custom", Name: "Seven", Kind: "number", Prompt: "3 + 4?", Answer: &answer, Enabled: true}
+	otherArt := service.IntelligenceQuestion{ID: "second-art", Name: "Second picture", Kind: "html", Prompt: "画一只猫", Enabled: true}
+	flow := initial
+	seven := intelligenceTestReply{200, "7"}
+	for _, tc := range []struct {
+		name      string
+		questions []service.IntelligenceQuestion
+		replies   []intelligenceTestReply
+		artwork   string
+	}{
+		{"numeric only", []service.IntelligenceQuestion{custom}, []intelligenceTestReply{seven}, "not_selected"},
+		{"artwork only", []service.IntelligenceQuestion{picture}, []intelligenceTestReply{art}, "default"},
+		{"four ordered questions", []service.IntelligenceQuestion{picture, custom, number, otherArt}, []intelligenceTestReply{art, seven, correct, art}, "default"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old, err := svc.GetPlan(ctx, plan.ID)
+			require.NoError(t, err)
+			flow.Questions = tc.questions
+			flow = workflowRequest(http.MethodPut, flow, 200)
+			current, err := svc.GetPlan(ctx, plan.ID)
+			require.NoError(t, err)
+			require.NotEqual(t, old.Protection.Intelligence.Version, current.Protection.Intelligence.Version)
+			require.Equal(t, tc.questions, current.Protection.Intelligence.Questions)
+			require.Equal(t, plan.GroupIDs, current.GroupIDs)
+			require.True(t, current.Protection.Intelligence.AutoIsolate)
+			newPlan := create("gpt-6.2-astra")
+			require.Equal(t, 200, newPlan.Code, newPlan.Body.String())
+			var created service.ScheduledTestPlan
+			require.NoError(t, json.Unmarshal(newPlan.Body.Bytes(), &created))
+			require.Equal(t, tc.questions, created.Protection.Intelligence.Questions)
+			t.Cleanup(func() { exec(`DELETE FROM scheduled_test_plans WHERE id=$1`, created.ID) })
+			for _, account := range []int64{both, private} {
+				up.calls[account] = 0
+				up.replies[account] = tc.replies
+			}
+			run(false)
+			require.Equal(t, len(tc.questions), up.calls[both])
+			require.Equal(t, len(tc.questions), up.calls[private])
+			admin, err := svc.IntelligenceOverview(ctx, plan.ID)
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, len(admin.Results), 2)
+			for _, res := range admin.Results[:2] {
+				require.Equal(t, "pass", res.Verdict)
+				require.Len(t, res.Evidence.Checks, len(tc.questions))
+				require.Equal(t, tc.artwork, res.Artwork)
+				require.Empty(t, res.Evidence.ArtworkHTML, "overview omits artwork bodies")
+				for i, name := range res.Evidence.ArtworkNames {
+					require.NotEmpty(t, name)
+					html, err := svc.IntelligenceArtwork(ctx, res.ResultID, i)
+					require.NoError(t, err)
+					require.Contains(t, html, "<svg")
+				}
+			}
+			var runID string
+			require.NoError(t, db.QueryRow(`SELECT run_id FROM scheduled_test_results WHERE id=$1`, admin.Results[0].ResultID).Scan(&runID))
+			rounds, err := pub.PublicIntelligenceRounds(ctx, user, g1, "")
+			require.NoError(t, err)
+			var state string
+			for _, row := range rounds {
+				if row.ID == runID {
+					state = row.State
+				}
+			}
+			require.Equal(t, "pass", state)
+			detail, err := pub.PublicIntelligenceRoundDetails(ctx, user, g1, "", runID)
+			require.NoError(t, err)
+			require.Len(t, detail.Samples, 1)
+			require.Len(t, detail.Samples[0].Checks, len(tc.questions))
+			require.Equal(t, tc.artwork, detail.Samples[0].ArtworkStatus)
+			for i, q := range tc.questions {
+				require.Equal(t, q.Name, detail.Samples[0].Checks[i].Name)
+			}
+		})
+	}
+	workflowRequest(http.MethodPut, initial, 400) // stale revision
+	invalid := flow
+	invalid.Questions = nil
+	workflowRequest(http.MethodPut, invalid, 400)
+	require.Equal(t, flow, workflowRequest(http.MethodGet, nil, 200))
 }

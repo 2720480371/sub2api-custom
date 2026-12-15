@@ -30,7 +30,8 @@ func day(now time.Time) string {
 
 func (s *Service) Binding(ctx context.Context, app string, user int64) (*Binding, *BindRequest, error) {
 	var b Binding
-	err := s.db.QueryRowContext(ctx, `SELECT app_id,member_id,group_id,nickname,user_id,created_at FROM qq_bot_bindings WHERE app_id=$1 AND user_id=$2`, app, user).Scan(&b.AppID, &b.MemberID, &b.GroupID, &b.Nickname, &b.UserID, &b.CreatedAt)
+	err := s.db.QueryRowContext(ctx, `SELECT b.app_id,b.member_id,b.group_id,COALESCE(NULLIF(b.nickname,''),`+recentMemberNicknameSQL("b.app_id", "b.group_id", "b.member_id")+`,u.username,''),b.user_id,b.created_at
+ FROM qq_bot_bindings b LEFT JOIN users u ON u.id=b.user_id WHERE b.app_id=$1 AND b.user_id=$2`, app, user).Scan(&b.AppID, &b.MemberID, &b.GroupID, &b.Nickname, &b.UserID, &b.CreatedAt)
 	if err == nil {
 		return &b, nil, nil
 	}
@@ -64,7 +65,7 @@ func (s *Service) claimBinding(ctx context.Context, c Config, e Event, code stri
 	if len(code) != 24 {
 		return "绑定码格式无效，请从网站个人资料页复制。"
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE qq_bot_bind_requests SET member_id=$1,nickname=$2,group_id=$3 WHERE app_id=$4 AND code_hash=$5 AND expires_at>NOW() AND member_id=''`, e.Author.MemberID, limitText(e.Author.Username, 100), e.GroupID, c.AppID, codeHash(code))
+	res, err := s.db.ExecContext(ctx, `UPDATE qq_bot_bind_requests SET member_id=$1,nickname=$2,group_id=$3 WHERE app_id=$4 AND code_hash=$5 AND expires_at>NOW() AND member_id=''`, e.Author.MemberID, memberHintText(e.displayNickname(), 100), e.GroupID, c.AppID, codeHash(code))
 	if err != nil {
 		return "绑定失败，请稍后重试。"
 	}
@@ -145,6 +146,38 @@ func (s *Service) Enqueue(ctx context.Context, c Config, p Payload) (err error) 
 			return nil
 		}
 	}
+	// A pet belongs to its group even when ambient AI and shared history are off.
+	petCommand := false
+	if isGroupMessageEvent(p.Type) && !e.Author.Bot && c.Enabled && c.allows(e.GroupID) {
+		cmd, _ := command(e.Content, c.CustomCommands...)
+		petCommand = cmd == "群宠"
+		if petCommand && c.groupPolicy(e.GroupID).DisablePet {
+			return nil
+		}
+		if cmd == "" {
+			arg, called, lookupErr := s.petInvocation(ctx, c, e)
+			if lookupErr != nil {
+				return lookupErr
+			}
+			if called && p.Type == groupMessageCreate && len(groupMentionIDs(e)) > 0 {
+				called, lookupErr = s.groupMessageMentionsBot(ctx, c, e)
+				if lookupErr != nil {
+					return lookupErr
+				}
+			}
+			if called {
+				petCommand = true
+				e.Content = strings.TrimSpace("群宠 " + arg)
+			}
+		}
+		if petCommand {
+			e.PetSandbox = &c.Sandbox
+			p.Data, err = json.Marshal(e)
+			if err != nil {
+				return err
+			}
+		}
+	}
 	// Disabled/unapproved ambient streams do not touch storage. Enabled groups
 	// record their bounded shared context below without creating model jobs.
 	if e.Author.Bot || (p.Type == groupMessageCreate && !shouldQueueGroupMessage(p.Type, e, c.CustomCommands...) && (!c.Enabled || !c.allows(e.GroupID) || (c.HistoryMessages == 0 && !c.autonomousGroup(e.GroupID) && !c.ImageEnabled))) {
@@ -195,7 +228,7 @@ func (s *Service) Enqueue(ctx context.Context, c Config, p Payload) (err error) 
 		if err = s.rememberIncomingImages(ctx, c, e); err != nil {
 			return err
 		}
-		if p.Type == groupMessageCreate && c.autonomousGroup(e.GroupID) && botNameCall(c.Autonomous, e) {
+		if !petCommand && p.Type == groupMessageCreate && c.autonomousGroup(e.GroupID) && botNameCall(c.Autonomous, e) {
 			return s.routeAutonomous(ctx, c, p, e, true)
 		}
 		if p.Type == groupMessageCreate && !unmentionedGroupCommand(e, c.CustomCommands...) && len(groupMentionIDs(e)) == 0 {
@@ -211,7 +244,7 @@ func (s *Service) Enqueue(ctx context.Context, c Config, p Payload) (err error) 
 				return nil
 			}
 		}
-		if c.autonomousGroup(e.GroupID) {
+		if !petCommand && c.autonomousGroup(e.GroupID) {
 			if err := s.routeAutonomous(ctx, c, p, e, false); err != nil {
 				return err
 			}
@@ -367,6 +400,9 @@ func (s *Service) reserveUsage(ctx context.Context, c Config, j Job, kind string
 	if !current.Enabled || current.AppID != c.AppID || !current.allows(j.GroupID) {
 		return errFeatureUnavailable
 	}
+	if j.PetReply && !current.petAvailable(c, j.GroupID) {
+		return errFeatureUnavailable
+	}
 	c = current
 	if j.TriggerReason == "name" && !c.autonomousGroup(j.GroupID) {
 		return errFeatureUnavailable
@@ -440,6 +476,8 @@ func (s *Service) reward(ctx context.Context, c Config, j Job, kind string) (str
 	var streakDays int
 	var streakReward GrowthReward
 	var checkin CheckinConfig
+	checkinCounted := true
+	var countingFailure string
 	if kind == "invite" {
 		if !c.InviteEnabled || !c.inviteHasReward() || c.InviteDailyLimit <= 0 {
 			return "邀请奖励未开启。", nil
@@ -466,7 +504,6 @@ func (s *Service) reward(ctx context.Context, c Config, j Job, kind string) (str
 		if !cfg.Enabled {
 			return "签到活动未开启。", nil
 		}
-		requirement = cfg.RechargeRequirement
 		streakReward = cfg.streakReward()
 		streakDays = cfg.streakDays()
 		checkin = cfg
@@ -478,7 +515,7 @@ func (s *Service) reward(ctx context.Context, c Config, j Job, kind string) (str
 	var userID int64
 	err = tx.QueryRowContext(ctx, `SELECT b.user_id FROM qq_bot_bindings b JOIN users u ON u.id=b.user_id WHERE b.app_id=$1 AND b.member_id=$2 AND u.status='active' AND u.deleted_at IS NULL`, c.AppID, j.MemberID).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "请先发送“绑定 邮箱或绑定码”绑定网站账号。", nil
+		return bindFirst, nil
 	}
 	if err != nil {
 		return "", err
@@ -499,13 +536,17 @@ func (s *Service) reward(ctx context.Context, c Config, j Job, kind string) (str
 		}
 		return "该邀请奖励已发放。", nil
 	}
-	if kind == "checkin" && requirement.enabled() {
-		eligibility, eligibilityErr := requirement.eligibility(ctx, tx, userID, true)
+	if kind == "checkin" {
+		eligible, failure, eligibilityErr := checkin.checkEligibility(ctx, tx, userID, rewardAt, true)
 		if eligibilityErr != nil {
 			return "", eligibilityErr
 		}
-		if !requirement.satisfied(eligibility) {
-			return requirement.failure("签到", eligibility), nil
+		if !eligible {
+			return failure, nil
+		}
+		checkinCounted, countingFailure, err = checkin.checkCountingEligibility(ctx, tx, userID, rewardAt, true)
+		if err != nil {
+			return "", err
 		}
 	}
 	key := fmt.Sprintf("checkin:%d:%s", userID, rewardDay)
@@ -551,7 +592,7 @@ func (s *Service) reward(ctx context.Context, c Config, j Job, kind string) (str
 		return "", err
 	}
 	var rewardID int64
-	err = tx.QueryRowContext(ctx, `INSERT INTO qq_bot_rewards(reward_key,app_id,group_id,member_id,user_id,kind,source_user_id,source_member_id,amount,created_at) VALUES($1,$2,$3,$4,$5,$6,NULLIF($7,0),$8,$9,$10) ON CONFLICT(reward_key) DO NOTHING RETURNING id`, key, c.AppID, j.GroupID, recipientMember, userID, kind, sourceUser, sourceMember, amount, rewardAt).Scan(&rewardID)
+	err = tx.QueryRowContext(ctx, `INSERT INTO qq_bot_rewards(reward_key,app_id,group_id,member_id,user_id,kind,source_user_id,source_member_id,amount,created_at,checkin_counted) VALUES($1,$2,$3,$4,$5,$6,NULLIF($7,0),$8,$9,$10,$11) ON CONFLICT(reward_key) DO NOTHING RETURNING id`, key, c.AppID, j.GroupID, recipientMember, userID, kind, sourceUser, sourceMember, amount, rewardAt, checkinCounted).Scan(&rewardID)
 	if errors.Is(err, sql.ErrNoRows) {
 		if kind == "checkin" {
 			return "今日已签到。", nil
@@ -617,16 +658,19 @@ func (s *Service) reward(ctx context.Context, c Config, j Job, kind string) (str
 	if kind == "invite" {
 		return "🎁 邀请奖励已发放：" + c.inviteRewardDescription(), nil
 	}
-	text := fmt.Sprintf("✅ **签到成功**\n到账：USD %.2f\n累计签到 %d 天\n连签 %d 天", amount, checkinTotal, streak)
+	text := fmt.Sprintf("✅ **签到成功** · +USD %.2f\n累计 %d 天 · 连签 %d 天", amount, checkinTotal, streak)
+	if !checkinCounted {
+		text += "\n未达计数条件：今日不计天数，连签中断，不补计。\n" + countingFailure
+	}
 	if couponQuantity > 0 {
-		text += fmt.Sprintf("\n充值优惠券 × %d，发送「我的优惠券」查看", couponQuantity)
+		text += fmt.Sprintf("\n优惠券 × %d · 可在网站充值页使用", couponQuantity)
 	}
 	text += milestoneText
 	if bonus {
-		text += "\n\n连签奖励：" + streakReward.description() + "\n" + streakReward.deliveryNote()
+		text += "\n连签奖励：" + streakReward.description() + "（" + streakReward.deliveryNote() + "）"
 	}
 	if streakReward.enabled() {
-		text += fmt.Sprintf("\n距下次奖励 %d 天", streakDays-streak%streakDays)
+		text += fmt.Sprintf("\n连签奖励还需 %d 天", streakDays-streak%streakDays)
 	}
 	return text, nil
 }

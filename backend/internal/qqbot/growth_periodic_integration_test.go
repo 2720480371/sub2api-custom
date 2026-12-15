@@ -4,10 +4,12 @@ package qqbot
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/migrations"
 	"github.com/stretchr/testify/require"
 )
 
@@ -27,11 +29,18 @@ func TestPeriodicGrowthPrecisionAndAllMetrics(t *testing.T) {
 		{ID: "days", Name: "Days", Kind: "checkin_total", Target: 2, Enabled: true, Reward: &GrowthReward{Type: "other", Quantity: 1, PrizeName: "Service"}},
 		{ID: "recharge", Name: "Recharge", Kind: "recharge_total", Target: 10, Enabled: true, Chances: 3},
 	}}}
-	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
+	seedGrowthConfigAt(t, db, cfg, time.Now().AddDate(0, 0, -6))
 	loaded, err := s.CheckinConfig(ctx)
 	require.NoError(t, err)
-	require.Equal(t, normalizeCheckinMilestones(cfg).Growth, loaded.Growth)
-	require.Equal(t, normalizeCheckinMilestones(cfg).Milestones, loaded.Milestones)
+	expected := normalizeCheckinMilestones(cfg)
+	for i, task := range loaded.Growth.PeriodicTasks {
+		require.NotNil(t, task.ProgressFrom)
+		expected.Growth.PeriodicTasks[i].ProgressFrom = task.ProgressFrom
+	}
+	require.Equal(t, expected.Growth, loaded.Growth)
+	require.NotNil(t, loaded.Milestones[0].ProgressFrom)
+	expected.Milestones[0].ProgressFrom = loaded.Milestones[0].ProgressFrom
+	require.Equal(t, expected.Milestones, loaded.Milestones)
 	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,input_tokens,output_tokens,cache_creation_tokens,cache_read_tokens,actual_cost,billing_type,created_at) VALUES
  ($1,'past',600,200,100,1099,19.9999999999,1,NOW()),($1,'future',100000,0,0,0,1000,0,NOW()+INTERVAL '1 day'),($2,'other',100000,0,0,0,1000,0,NOW())`, uid, other)
 	require.NoError(t, err)
@@ -46,6 +55,7 @@ func TestPeriodicGrowthPrecisionAndAllMetrics(t *testing.T) {
 	text, n, err := s.processGrowthTasks(ctx, c, j, time.Now(), true)
 	require.NoError(t, err)
 	require.Equal(t, 6, n) // spend 1, tokens 1, days 2, recharge 2
+	require.NotContains(t, text, "暂无任务", "periodic tasks are visible even without one-off tasks")
 	require.Contains(t, text, "USD 9.99/10.00")
 	require.Contains(t, text, "999/1000 Token")
 	require.NotContains(t, text, "1/2 天", "sign-in progress belongs to the sign-in section")
@@ -58,8 +68,14 @@ func TestPeriodicGrowthPrecisionAndAllMetrics(t *testing.T) {
 	require.NoError(t, err)
 	text, n, err = s.processGrowthTasks(ctx, c, j, time.Now(), true)
 	require.NoError(t, err)
-	require.Equal(t, 3, n) // second spend/token intervals and first request interval
+	require.Equal(t, 2, n) // second spend/token intervals; the tiny request does not advance request count
 	require.Contains(t, text, "USD 0.00/10.00")
+	require.Contains(t, text, "1/2 次")
+	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'qualifying',0.002,NOW())`, uid)
+	require.NoError(t, err)
+	_, n, err = s.processGrowthTasks(ctx, c, j, time.Now(), true)
+	require.NoError(t, err)
+	require.Equal(t, 1, n, "only a request costing more than USD 0.001 completes the first request interval")
 	var chances int
 	var balance float64
 	require.NoError(t, db.QueryRow(`SELECT SUM(chances) FROM qq_bot_lottery_chance_grants WHERE user_id=$1`, uid).Scan(&chances))
@@ -119,13 +135,18 @@ func TestPeriodicGrowthConcurrentMonitorRebindAndRuleEdits(t *testing.T) {
 	j := Job{GroupID: "other-group", MemberID: "rebound"}
 	text, err := s.growthTasks(ctx, c, j)
 	require.NoError(t, err)
-	require.Contains(t, text, "已结算 2 轮\n本轮进度：USD 5.00/10.00")
-	// Editing the interval spends only the remainder; past rewards retain snapshots.
+	require.Contains(t, text, "已结算 2 轮 · 本轮：USD 5.00/10.00")
+	// A changed interval applies to new spending only.
 	task := &cfg.Growth.PeriodicTasks[0]
 	task.Target, task.Name = 5, "Edited"
 	task.Reward = &GrowthReward{Type: "balance", Amount: 1.25}
 	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
 	_, n, err := s.processGrowthTasks(ctx, c, j, time.Now(), true)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'new interval',5,NOW())`, uid)
+	require.NoError(t, err)
+	_, n, err = s.processGrowthTasks(ctx, c, j, time.Now(), true)
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 	var balance float64
@@ -138,7 +159,7 @@ func TestPeriodicGrowthConcurrentMonitorRebindAndRuleEdits(t *testing.T) {
 	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
 	_, n, err = s.processGrowthTasks(ctx, c, j, time.Now(), true)
 	require.NoError(t, err)
-	require.Equal(t, 1, n)
+	require.Zero(t, n)
 	task.Kind, task.Target, task.Enabled = "usage_amount", 5, false
 	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
 	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'later',5,NOW())`, uid)
@@ -153,14 +174,19 @@ func TestPeriodicGrowthConcurrentMonitorRebindAndRuleEdits(t *testing.T) {
 	text, n, err = s.processGrowthTasks(ctx, c, j, time.Now(), true)
 	require.NoError(t, err)
 	require.Zero(t, n)
-	require.Contains(t, text, "已结算 4 轮\n本轮进度：USD 0.00/5.00")
-	// Retention or refunds may reduce totals, but cannot reset paid progress.
+	require.Contains(t, text, "已结算 3 轮 · 本轮：USD 0.00/5.00")
+	// Settle one new cycle, then expire its log. The same cycle stays consumed.
+	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'after enable',5,NOW())`, uid)
+	require.NoError(t, err)
+	_, n, err = s.processGrowthTasks(ctx, c, j, time.Now(), true)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
 	_, err = db.Exec(`UPDATE usage_logs SET actual_cost=0 WHERE user_id=$1`, uid)
 	require.NoError(t, err)
 	_, n, err = s.processGrowthTasks(ctx, c, j, time.Now(), true)
 	require.NoError(t, err)
 	require.Zero(t, n)
-	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'replacement',34.99,NOW())`, uid)
+	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'replacement',9.99,NOW())`, uid)
 	require.NoError(t, err)
 	text, n, err = s.processGrowthTasks(ctx, c, j, time.Now(), true)
 	require.NoError(t, err)
@@ -201,7 +227,7 @@ func TestPeriodicGrowthCatchupAndEligibility(t *testing.T) {
 	text, n, err = s.processGrowthTasks(ctx, c, Job{GroupID: "group", MemberID: "member"}, time.Now(), true)
 	require.NoError(t, err)
 	require.Zero(t, n)
-	require.Contains(t, text, "已结算 60 轮\n本轮进度：USD 0.50/1.00")
+	require.Contains(t, text, "已结算 60 轮 · 本轮：USD 0.50/1.00")
 	require.NotContains(t, text, "待继续结算")
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM qq_bot_reward_codes`).Scan(&count))
 	require.Equal(t, 60, count)
@@ -243,4 +269,146 @@ func TestPeriodicGrowthCheckinRollback(t *testing.T) {
 	require.Equal(t, 2.5, balance)
 	require.NoError(t, db.QueryRow(`SELECT SUM(chances) FROM qq_bot_lottery_chance_grants`).Scan(&chances))
 	require.Equal(t, 2, chances)
+}
+
+func TestPeriodicRechargeSpendRechargeOnlyRewardsNewActivity(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	s := savedBot(t, db)
+	uid := user(t, db)
+	insightsUsageTable(t, db)
+	bot, err := s.Config(ctx)
+	require.NoError(t, err)
+
+	recharge := func(amount int) {
+		t.Helper()
+		_, err := db.Exec(`INSERT INTO payment_orders(user_id,amount) VALUES($1,$2)`, uid, amount)
+		require.NoError(t, err)
+	}
+	spend := func(amount int) {
+		t.Helper()
+		_, err := db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'api',$2,NOW())`, uid, amount)
+		require.NoError(t, err)
+	}
+	settle := func(want int) {
+		t.Helper()
+		_, grants, err := s.processGrowthTasks(ctx, bot, Job{GroupID: "group", MemberID: "member"}, time.Now(), true)
+		require.NoError(t, err)
+		require.Equal(t, want, grants)
+	}
+	cfg := CheckinConfig{Growth: GrowthConfig{Tasks: []GrowthTask{}, PeriodicTasks: []GrowthTask{
+		{ID: "monthly", Name: "充值", Kind: "recharge_total", Target: 50, Chances: 1, Enabled: true},
+	}}}
+	save := func() {
+		t.Helper()
+		require.NoError(t, s.SaveCheckinConfig(WithCheckinSection(ctx, "periodic_tasks"), cfg))
+	}
+
+	recharge(350)
+	spend(400)
+	save()
+	recharge(50)
+	bind(t, db, uid, "member")
+	settle(1) // First visit after binding counts only the new USD 50.
+	task := &cfg.Growth.PeriodicTasks[0]
+	task.Kind = "usage_amount"
+	save()
+	settle(0)
+	recharge(200) // Paid while spending was the active condition.
+	spend(25)
+	task.Name = "消费"
+	forged := time.Unix(0, 0).UTC()
+	task.ProgressFrom = &forged
+	save() // The old client timestamp and the name edit cannot change progress.
+	spend(25)
+	settle(1)
+	task.Kind = "recharge_total"
+	save()
+	preview, err := s.PreviewActivities(ctx, uid)
+	require.NoError(t, err)
+	i := slices.IndexFunc(preview.Tasks, func(p PreviewTask) bool { return p.ID == "periodic:monthly" })
+	require.NotEqual(t, -1, i)
+	require.False(t, preview.Tasks[i].Eligible)
+	require.Equal(t, "USD 0.00/50.00", preview.Tasks[i].Progress)
+	settle(0)
+	recharge(49)
+	settle(0)
+	_, err = db.Exec(`INSERT INTO redeem_codes(code,type,value,status,used_by,used_at) VALUES('offline-window','balance',1,'used',$1,NOW())`, uid)
+	require.NoError(t, err)
+	settle(1)
+	settle(0)
+	var consumed, window, cycles int
+	require.NoError(t, db.QueryRow(`SELECT consumed,window_consumed,cycles FROM qq_bot_periodic_growth_progress WHERE user_id=$1 AND task_id='monthly' AND kind='recharge_total'`, uid).Scan(&consumed, &window, &cycles))
+	require.Equal(t, 100, consumed)
+	require.Equal(t, 50, window)
+	require.Equal(t, 2, cycles)
+
+	cfg.Growth.PeriodicTasks = nil
+	save()
+	recharge(100)
+	task.ID = "recreated"
+	cfg.Growth.PeriodicTasks = []GrowthTask{*task}
+	save()
+	settle(0)
+	recharge(50)
+	settle(1)
+}
+
+func TestPeriodicLegacyRechargeMigrationKeepsCyclesAndExcludesOldRemainder(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	s := savedBot(t, db)
+	uid := user(t, db)
+	bind(t, db, uid, "member")
+	bot, err := s.Config(ctx)
+	require.NoError(t, err)
+	cfg := CheckinConfig{Growth: GrowthConfig{Tasks: []GrowthTask{}, PeriodicTasks: []GrowthTask{
+		{ID: "recharge", Name: "充值", Kind: "recharge_total", Target: 50, Chances: 1, Enabled: true},
+	}}}
+	seedStoredGrowthConfig(t, db, cfg)
+	_, err = db.Exec(`INSERT INTO payment_orders(user_id,amount) VALUES($1,388.50)`, uid)
+	require.NoError(t, err)
+	// Existing ledger from before the upgrade, including previously revoked rewards.
+	_, err = db.Exec(`INSERT INTO qq_bot_periodic_growth_progress(user_id,task_id,kind,consumed,cycles) VALUES($1,'recharge','recharge_total',350,7)`, uid)
+	require.NoError(t, err)
+	migration, err := migrations.FS.ReadFile("382_qq_bot_periodic_growth_window.sql")
+	require.NoError(t, err)
+	_, err = db.Exec(string(migration))
+	require.NoError(t, err)
+	loaded, err := s.CheckinConfig(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, loaded.Growth.PeriodicTasks[0].ProgressFrom)
+	_, err = db.Exec(string(migration))
+	require.NoError(t, err)
+	again, err := s.CheckinConfig(ctx)
+	require.NoError(t, err)
+	require.Equal(t, loaded.GrowthHistoryCutoff, again.GrowthHistoryCutoff)
+	cfg.Growth.PeriodicTasks[0].Name = "累计充值"
+	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
+	j := Job{GroupID: "group", MemberID: "member"}
+	detail, n, err := s.processGrowthTasks(ctx, bot, j, time.Now(), true)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	require.Contains(t, detail, "已结算 7 轮 · 本轮：USD 0.00/50.00")
+	_, err = db.Exec(`INSERT INTO payment_orders(user_id,amount) VALUES($1,11.50)`, uid)
+	require.NoError(t, err)
+	_, n, err = s.processGrowthTasks(ctx, bot, j, time.Now(), true)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	_, err = db.Exec(`INSERT INTO payment_orders(user_id,amount) VALUES($1,38.50)`, uid)
+	require.NoError(t, err)
+	_, n, err = s.processGrowthTasks(ctx, bot, j, time.Now(), true)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	cfg.Growth.PeriodicTasks[0].Target = 25
+	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
+	_, n, err = s.processGrowthTasks(ctx, bot, j, time.Now(), true)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	_, err = db.Exec(`INSERT INTO payment_orders(user_id,amount) VALUES($1,25)`, uid)
+	require.NoError(t, err)
+	detail, n, err = s.processGrowthTasks(ctx, bot, j, time.Now(), true)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.Contains(t, detail, "已结算 9 轮 · 本轮：USD 0.00/25.00")
 }

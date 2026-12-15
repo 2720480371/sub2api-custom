@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -19,10 +20,17 @@ type GrowthConfig struct {
 }
 
 func checkinProgress(ctx context.Context, db queryRower, uid int64, at time.Time) (total, streak int, err error) {
-	err = db.QueryRowContext(ctx, `WITH dates AS (
- SELECT DISTINCT (created_at AT TIME ZONE 'Asia/Shanghai')::date AS d FROM qq_bot_rewards WHERE user_id=$1 AND kind='checkin' AND created_at <= $2
-), ordered AS (SELECT d,ROW_NUMBER() OVER(ORDER BY d DESC)::int AS n,MAX(d) OVER() AS last_day FROM dates)
-SELECT COUNT(*),COUNT(*) FILTER(WHERE last_day >= $3::date-1 AND d=last_day-(n-1)) FROM ordered`, uid, at, day(at)).Scan(&total, &streak)
+	return checkinProgressSince(ctx, db, uid, nil, at)
+}
+
+func checkinProgressSince(ctx context.Context, db queryRower, uid int64, since *time.Time, at time.Time) (total, streak int, err error) {
+	err = db.QueryRowContext(ctx, `WITH attendance AS (
+ SELECT (created_at AT TIME ZONE 'Asia/Shanghai')::date AS d, BOOL_OR(checkin_counted) AS counted
+ FROM qq_bot_rewards WHERE user_id=$1 AND kind='checkin' AND created_at <= $2 AND ($4::timestamptz IS NULL OR created_at >= $4) GROUP BY 1
+), dates AS (SELECT d FROM attendance WHERE counted),
+ordered AS (SELECT d,ROW_NUMBER() OVER(ORDER BY d DESC)::int AS n,MAX(d) OVER() AS last_day FROM dates)
+SELECT COUNT(*),COUNT(*) FILTER(WHERE last_day >= $3::date-1 AND d=last_day-(n-1)
+ AND last_day=(SELECT MAX(d) FROM attendance)) FROM ordered`, uid, at, day(at), since).Scan(&total, &streak)
 	return
 }
 
@@ -43,73 +51,84 @@ func (s *Service) growthTasks(ctx context.Context, c Config, j Job) (string, err
 }
 
 func (s *Service) processGrowthTasks(ctx context.Context, c Config, j Job, at time.Time, render bool) (string, int, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	report, n, err := s.processGrowthReport(ctx, c, j, at, render)
 	if err != nil {
 		return "", 0, err
+	}
+	return report.text(), n, nil
+}
+
+func (s *Service) processGrowthReport(ctx context.Context, c Config, j Job, at time.Time, includeRankings bool) (activityReport, int, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return activityReport{}, 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	current, err := s.lockConfig(ctx, tx)
 	if err != nil {
-		return "", 0, err
+		return activityReport{}, 0, err
 	}
 	if !current.Enabled || current.AppID != c.AppID || (!current.allows(j.GroupID) || current.groupPolicy(j.GroupID).DisableActivities) {
-		return "当前群未启用机器人。", 0, nil
+		return activityReport{Notice: "当前群未启用机器人。"}, 0, nil
 	}
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,272))`, c.AppID); err != nil {
-		return "", 0, err
+		return activityReport{}, 0, err
 	}
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, checkinConfigLock); err != nil {
-		return "", 0, err
+		return activityReport{}, 0, err
 	}
 	uid, err := boundUser(ctx, tx, c.AppID, j.MemberID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return bindFirst, 0, nil
+		return activityReport{Notice: bindFirst}, 0, nil
 	}
 	if err != nil {
-		return "", 0, err
+		return activityReport{}, 0, err
 	}
 	var active int64
 	err = tx.QueryRowContext(ctx, `SELECT id FROM users WHERE id=$1 AND status='active' AND deleted_at IS NULL FOR UPDATE`, uid).Scan(&active)
 	if errors.Is(err, sql.ErrNoRows) {
-		return bindFirst, 0, nil
+		return activityReport{Notice: bindFirst}, 0, nil
 	}
 	if err != nil {
-		return "", 0, err
+		return activityReport{}, 0, err
 	}
 	cfg, err := loadCheckinConfig(ctx, tx, current.CheckinReward)
 	if err != nil {
-		return "", 0, err
+		return activityReport{}, 0, err
 	}
-	text, grants, balanceChanged, err := settleGrowthForUser(ctx, tx, current, j, uid, cfg, at)
+	report, grants, balanceChanged, err := settleGrowthForUser(ctx, tx, current, j, uid, cfg, at)
 	if err != nil {
-		return "", 0, err
+		return activityReport{}, 0, err
 	}
-	if render {
-		periodic, e := rankingGrowthTasks(ctx, tx, current.AppID, uid)
+	if includeRankings {
+		rankings, e := rankingGrowthTasks(ctx, tx, current.AppID, uid)
 		if e != nil {
-			return "", 0, e
+			return activityReport{}, 0, e
 		}
-		text += "\n\n" + periodic
+		report.Rows = append(report.Rows, rankings...)
+		if len(rankings) == 0 {
+			report.Footer = strings.TrimSpace(report.Footer + "\n排行奖励：暂无记录")
+		}
 	}
 	if err = tx.Commit(); err != nil {
-		return "", 0, err
+		return activityReport{}, 0, err
 	}
 	if balanceChanged {
 		s.invalidate(ctx, uid)
 	}
-	return text, grants, nil
+	return report, grants, nil
 }
 
 // Caller locks the active user row and check-in configuration before granting.
-func settleGrowthForUser(ctx context.Context, tx *sql.Tx, c Config, j Job, uid int64, cfg CheckinConfig, at time.Time) (string, int, bool, error) {
+func settleGrowthForUser(ctx context.Context, tx *sql.Tx, c Config, j Job, uid int64, cfg CheckinConfig, at time.Time) (activityReport, int, bool, error) {
 	_, grants, balanceChanged, err := settleCheckinMilestones(ctx, tx, c, j, uid, cfg, at)
 	if err != nil {
-		return "", 0, false, err
+		return activityReport{}, 0, false, err
 	}
 	tasks := cfg.Growth.tasks()
 	previousGrants, previousChanged, err := settlePreviousGrowthPeriods(ctx, tx, c, j, uid, tasks, at)
 	if err != nil {
-		return "", 0, false, err
+		return activityReport{}, 0, false, err
 	}
 	grants += previousGrants
 	balanceChanged = balanceChanged || previousChanged
@@ -121,7 +140,7 @@ func settleGrowthForUser(ctx context.Context, tx *sql.Tx, c Config, j Job, uid i
 		rewards[i] = task.reward()
 		snapshot, status, err := activityRewardSnapshot(ctx, tx, growthTaskRewardKey(uid, task, at))
 		if err != nil {
-			return "", 0, false, err
+			return activityReport{}, 0, false, err
 		}
 		claimed[i] = status != ""
 		if claimed[i] {
@@ -132,37 +151,44 @@ func settleGrowthForUser(ctx context.Context, tx *sql.Tx, c Config, j Job, uid i
 		}
 	}
 	for _, task := range cfg.Growth.PeriodicTasks {
-		if !task.LiveLotteryRecharge && task.Enabled && task.reward().enabled() {
+		if !task.retiredLotteryRecharge && task.Enabled && task.reward().enabled() {
 			progressTasks = append(progressTasks, task)
 		}
 	}
-	progress, err := loadGrowthProgress(ctx, tx, uid, progressTasks, at, true)
+	progress, err := loadGrowthProgress(ctx, tx, uid, c.AppID, progressTasks, at, true)
 	if err != nil {
-		return "", 0, false, err
+		return activityReport{}, 0, false, err
 	}
-	text := "🌱 **成长任务**\n每日挑战 00:00 重置，每周挑战周一 00:00 重置（北京时间）；自动补结算上一周期。"
-	if len(tasks) == 0 {
-		text += "\n暂无任务。"
+	report := activityReport{Command: "成长任务", Title: "成长任务"}
+	for _, task := range tasks {
+		if growthTaskPeriod(task) != "once" {
+			report.Subtitle = "日/周挑战于每日/周一 00:00 重置（北京时间），上期自动补结算。"
+			break
+		}
+	}
+	if len(tasks) == 0 && len(cfg.Growth.PeriodicTasks) == 0 {
+		report.Subtitle = "暂无任务。"
 	}
 	for i, task := range tasks {
-		eligible, status := progress[growthTaskPeriod(task)].task(task)
+		eligible, status, percent := progress[growthProgressKey(task)].taskProgress(task)
 		switch {
 		case claimed[i]:
-			status = "已发放"
+			status, percent = "已发放", 100
 			if statuses[i] == "pending" {
 				status = "待管理员发放"
 			}
 		case !task.Enabled || !task.reward().enabled():
-			status = "未开启"
+			status, percent = "未开启", -1
 		case eligible:
+			percent = 100
 			reward := task.reward()
 			granted, e := grantActivityReward(ctx, tx, c, j, uid, growthTaskRewardKey(uid, task, at), "growth", growthTaskPeriodLabel(task)+"："+task.Name, reward, at)
 			if e != nil {
 				if errors.Is(e, ErrRewardBudget) {
-					status = "预算不足，等待后续结算"
+					status = "预算不足，待结算"
 					break
 				}
-				return "", 0, false, e
+				return activityReport{}, 0, false, e
 			}
 			status = "已发放"
 			if granted {
@@ -174,17 +200,19 @@ func settleGrowthForUser(ctx context.Context, tx *sql.Tx, c Config, j Job, uid i
 				status = "待管理员发放"
 			}
 		}
-		text += fmt.Sprintf("\n\n**%d. %s · %s**\n状态：%s\n奖励：%s", i+1, replyPlainLabel(task.Name), growthTaskPeriodLabel(task), status, rewards[i].description())
+		report.Rows = append(report.Rows, activityRow{Section: growthTaskPeriodLabel(task), Name: fmt.Sprintf("%d. %s", i+1, replyPlainLabel(task.Name)), Detail: status, Value: "奖励：" + rewards[i].description(), Percent: percent, Done: status == "已发放" || status == "已自动发放"})
 	}
-	text += "\n\n达标自动发放；成长成就每账号限一次，每日和每周挑战每个周期限一次。"
+	if len(tasks) > 0 {
+		report.Footer = "达标自动发放；成就限一次，日/周挑战每期一次。"
+	}
 	if len(cfg.Growth.PeriodicTasks) > 0 {
-		periodic, n, changed, e := settlePeriodicGrowth(ctx, tx, c, j, uid, cfg.Growth.PeriodicTasks, progress["once"], at)
+		periodic, n, changed, e := settlePeriodicGrowth(ctx, tx, c, j, uid, cfg.Growth.PeriodicTasks, progress, at)
 		if e != nil {
-			return "", 0, false, e
+			return activityReport{}, 0, false, e
 		}
-		text += "\n\n" + periodic
+		report.Rows = append(report.Rows, periodic...)
 		grants += n
 		balanceChanged = balanceChanged || changed
 	}
-	return text, grants, balanceChanged, nil
+	return report, grants, balanceChanged, nil
 }

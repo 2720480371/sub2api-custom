@@ -13,14 +13,14 @@ import (
 
 func TestLotteryChancePrizeIsAvailableImmediatelyAndReplaysOnce(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, cfg := lotteryFixture(t, 10)
+	s, db, c, uid, cfg := lotteryFixture(t, 1)
 	cfg.Prizes = []LotteryPrize{{Name: "再来一次", Chances: 1, ProbabilityBPS: 10000}}
 	require.NoError(t, s.SaveLotteryConfig(ctx, cfg))
 	j := Job{ID: "chance-prize", MessageID: "chance-prize-message", GroupID: "group", MemberID: "member"}
 	result, err := s.drawLottery(ctx, c, j)
 	require.NoError(t, err)
-	require.Contains(t, result, "奖励抽奖次数：1 次")
-	require.Contains(t, result, "剩余抽奖次数：1 次")
+	require.Contains(t, result, "获赠抽奖：1 次")
+	require.Contains(t, result, "剩余抽奖：1 次")
 	// Redelivery uses the immutable draw, even after the configured prize changes.
 	cfg.Prizes[0].Chances = 5
 	require.NoError(t, s.SaveLotteryConfig(ctx, cfg))
@@ -31,7 +31,7 @@ func TestLotteryChancePrizeIsAvailableImmediatelyAndReplaysOnce(t *testing.T) {
 	state, err := s.LotteryState(ctx, uid)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), state.Earned)
-	require.Equal(t, int64(1), state.BonusChances)
+	require.Equal(t, int64(2), state.BonusChances)
 	require.Equal(t, int64(1), state.Used)
 	require.Equal(t, int64(1), state.Remaining)
 
@@ -56,26 +56,26 @@ func TestLotteryChancePrizeIsAvailableImmediatelyAndReplaysOnce(t *testing.T) {
 	require.NoError(t, err)
 	state, err = s.LotteryState(ctx, uid)
 	require.NoError(t, err)
-	require.Equal(t, int64(6), state.BonusChances)
+	require.Equal(t, int64(7), state.BonusChances)
 	require.Equal(t, int64(2), state.Used)
 	require.Equal(t, int64(5), state.Remaining)
 }
 
 func TestLotteryBatchCreditsBalanceAndChancesWithPureChanceGuarantee(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, cfg := lotteryFixture(t, 30)
+	s, db, c, uid, cfg := lotteryFixture(t, 3)
 	cfg.Prizes = []LotteryPrize{{Name: "额度加次数", Amount: .125, Chances: 2, ProbabilityBPS: 10000}}
 	cfg.GuaranteeEnabled, cfg.GuaranteeEvery = true, 2
 	cfg.GuaranteePrizes = []LotteryPrize{{Name: "保底次数", Chances: 3, ProbabilityBPS: 10000}}
 	require.NoError(t, s.SaveLotteryConfig(ctx, cfg))
 	result, err := s.drawLotteryCount(ctx, c, Job{ID: "mixed-prize-batch", GroupID: "group", MemberID: "member"}, 3)
 	require.NoError(t, err)
-	require.Contains(t, result, "合计奖励额度：USD 0.25")
-	require.Contains(t, result, "合计奖励抽奖次数：7 次")
-	require.Contains(t, result, "剩余抽奖次数：7 次")
+	require.Contains(t, result, "合计到账：USD 0.25")
+	require.Contains(t, result, "合计获赠抽奖：7 次")
+	require.Contains(t, result, "剩余抽奖：7 次")
 	state, err := s.LotteryState(ctx, uid)
 	require.NoError(t, err)
-	require.Equal(t, int64(7), state.BonusChances)
+	require.Equal(t, int64(10), state.BonusChances)
 	require.Equal(t, int64(3), state.Used)
 	require.Equal(t, int64(7), state.Remaining)
 	rows, err := db.Query(`SELECT earned,remaining,(config_snapshot->>'awarded_chances')::integer FROM qq_bot_lottery_draws WHERE user_id=$1 ORDER BY id`, uid)
@@ -98,13 +98,13 @@ func TestLotteryBatchCreditsBalanceAndChancesWithPureChanceGuarantee(t *testing.
 	require.Equal(t, balance, rewards)
 	rules, err := s.lotteryInfo(ctx, c, Job{MemberID: "member"}, true)
 	require.NoError(t, err)
-	require.Contains(t, rules, "USD 0.12 + 抽奖次数 2 次")
-	require.Contains(t, rules, "保底次数\n抽奖次数 3 次")
+	require.Contains(t, rules.text(), "USD 0.12 + 抽奖次数 2 次")
+	require.Contains(t, rules.text(), "保底次数：抽奖次数 3 次")
 }
 
 func TestLotteryChancePrizeTransactionRollbackAndBudget(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, cfg := lotteryFixture(t, 30)
+	s, db, c, uid, cfg := lotteryFixture(t, 3)
 	cfg.Prizes = []LotteryPrize{{Name: "额度加次数", Amount: 1, Chances: 2, ProbabilityBPS: 10000}}
 	require.NoError(t, s.SaveLotteryConfig(ctx, cfg))
 	_, err := db.Exec(`CREATE FUNCTION reject_lottery_chance_ledger() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'ledger unavailable'; END $$; CREATE TRIGGER reject_lottery_chance_ledger BEFORE INSERT ON redeem_codes FOR EACH ROW EXECUTE FUNCTION reject_lottery_chance_ledger();`)
@@ -115,7 +115,7 @@ func TestLotteryChancePrizeTransactionRollbackAndBudget(t *testing.T) {
 	state, err := s.LotteryState(ctx, uid)
 	require.NoError(t, err)
 	require.Zero(t, state.Used)
-	require.Zero(t, state.BonusChances)
+	require.Equal(t, int64(3), state.BonusChances)
 	require.Equal(t, int64(3), state.Remaining)
 	var rewards int
 	var balance float64
@@ -135,7 +135,7 @@ func TestLotteryChancePrizeTransactionRollbackAndBudget(t *testing.T) {
 	state, err = s.LotteryState(ctx, uid)
 	require.NoError(t, err)
 	require.Zero(t, state.Used)
-	require.Zero(t, state.BonusChances)
+	require.Equal(t, int64(3), state.BonusChances)
 	// A zero-balance "again" prize remains usable when balance budget is zero.
 	cfg.Prizes[0].Amount = 0
 	require.NoError(t, s.SaveLotteryConfig(ctx, cfg))
@@ -143,14 +143,14 @@ func TestLotteryChancePrizeTransactionRollbackAndBudget(t *testing.T) {
 	require.NoError(t, err)
 	state, err = s.LotteryState(ctx, uid)
 	require.NoError(t, err)
-	require.Equal(t, int64(6), state.BonusChances)
+	require.Equal(t, int64(9), state.BonusChances)
 	require.Equal(t, int64(3), state.Used)
 	require.Equal(t, int64(6), state.Remaining)
 }
 
 func TestLotteryChancePrizeConcurrentDuplicateMessagesGrantOnce(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, cfg := lotteryFixture(t, 10)
+	s, db, c, uid, cfg := lotteryFixture(t, 1)
 	cfg.Prizes = []LotteryPrize{{Name: "再来一次", Chances: 1, ProbabilityBPS: 10000}}
 	require.NoError(t, s.SaveLotteryConfig(ctx, cfg))
 	s2 := New(db, testEncryptor{}, true, nil)
@@ -176,6 +176,6 @@ func TestLotteryChancePrizeConcurrentDuplicateMessagesGrantOnce(t *testing.T) {
 	state, err := s.LotteryState(ctx, uid)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), state.Used)
-	require.Equal(t, int64(1), state.BonusChances)
+	require.Equal(t, int64(2), state.BonusChances)
 	require.Equal(t, int64(1), state.Remaining)
 }

@@ -273,6 +273,7 @@ func ProvideAccountUsageService(
 func ProvideAccountTestService(
 	accountRepo AccountRepository,
 	qualityOperations QualityOperationsRepository,
+	qualityPricing *ModelPricingResolver,
 	geminiTokenProvider *GeminiTokenProvider,
 	claudeTokenProvider *ClaudeTokenProvider,
 	grokTokenProvider *GrokTokenProvider,
@@ -295,6 +296,7 @@ func ProvideAccountTestService(
 		tlsFPProfileService,
 	)
 	service.qualityOperations = qualityOperations
+	service.qualityPricing = qualityPricing
 	service.agentIdentityWS = openAIGatewayService
 	service.SetOpenAIGatewayService(openAIGatewayService)
 	service.SetSettingService(settingService)
@@ -677,8 +679,10 @@ func ProvideScheduledTestService(
 	planRepo ScheduledTestPlanRepository,
 	resultRepo ScheduledTestResultRepository,
 	definitionRepo ScheduledTestDefinitionRepository,
+	accountRepo AccountRepository,
 ) *ScheduledTestService {
 	svc := NewScheduledTestService(planRepo, resultRepo)
+	svc.accountRepo = accountRepo
 	svc.SetDefinitionRepository(definitionRepo)
 	return svc
 }
@@ -926,7 +930,6 @@ var ProviderSet = wire.NewSet(
 	NewOAuthService,
 	ProvideClaudeResetCreditService,
 	ProvideOpenAIOAuthService,
-	ProvideOpenAIOAuthReauthService,
 	ProvideGrokOAuthService,
 	wire.Bind(new(GrokOAuthTokenService), new(*GrokOAuthService)),
 	NewGeminiOAuthService,

@@ -115,6 +115,7 @@
 </template>
 
 <script setup lang="ts">
+import { requestConfirmation } from '@/composables/useDialogRequest'
 import { ref, reactive, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -173,9 +174,10 @@ function emptyRow(p: PlatformQuotaPlatform): QuotaRow {
 }
 
 function normalize(items: PlatformQuotaItem[]): QuotaRow[] {
-  const byPlatform = new Map<PlatformQuotaPlatform, PlatformQuotaItem>()
+  const byPlatform = new Map<string, PlatformQuotaItem>()
   for (const it of items) byPlatform.set(it.platform, it)
-  return platformQuotaPlatforms().map((p) => {
+  const platforms = platformQuotaPlatforms()
+  const rows = platforms.map((p) => {
     const it = byPlatform.get(p)
     if (!it) return emptyRow(p)
     return {
@@ -188,6 +190,23 @@ function normalize(items: PlatformQuotaItem[]): QuotaRow[] {
       monthly_usage_usd: it.monthly_usage_usd ?? 0,
     }
   })
+  // 稳健性护栏：保留响应中前端未收录（后端新加）的平台行。整体替换语义下丢弃
+  // 这些行，管理员不做任何修改直接保存也会软删其配额（限额 fail-open）。
+  // platform 在前端收录前以服务端返回值透传（服务端返回即其白名单成员）。
+  for (const it of items) {
+    // PUT /admin/users/:id/platform-quotas 是整体替换语义：列表缺平台 = 保存即静默删行。
+    if (platforms.includes(it.platform)) continue
+    rows.push({
+      platform: it.platform as PlatformQuotaPlatform,
+      daily_limit_usd: it.daily_limit_usd ?? null,
+      weekly_limit_usd: it.weekly_limit_usd ?? null,
+      monthly_limit_usd: it.monthly_limit_usd ?? null,
+      daily_usage_usd: it.daily_usage_usd ?? 0,
+      weekly_usage_usd: it.weekly_usage_usd ?? 0,
+      monthly_usage_usd: it.monthly_usage_usd ?? 0,
+    })
+  }
+  return rows
 }
 
 function formatUsage(n: number): string {
@@ -216,11 +235,12 @@ watch(
   (s) => { if (s && props.user) load() },
 )
 
-function onClearAll() {
+async function onClearAll() {
   // 二次确认：一键清空全部平台的 daily/weekly/monthly 限额属于高风险批量操作，
   // 误点后所有平台变为"无限额"，且本地无 undo 机制（需要逐个手动重填或取消保存）。
-  const confirmed = window.confirm(t('admin.users.platformQuota.clearAllConfirm'))
-  if (!confirmed) return
+  const userId = props.user?.id
+  const confirmed = await requestConfirmation(t('admin.users.platformQuota.clearAllConfirm'), { danger: true })
+  if (!confirmed || !props.show || props.user?.id !== userId) return
   for (const row of quotas.value) {
     row.daily_limit_usd = null
     row.weekly_limit_usd = null
@@ -275,10 +295,12 @@ function normalizeLimit(v: number | null | undefined): number | null {
 async function onReset(platform: PlatformQuotaPlatform, quotaWindow: PlatformQuotaWindow) {
   if (!props.user) return
   const windowLabel = t(`admin.users.platformQuota.window${quotaWindow.charAt(0).toUpperCase() + quotaWindow.slice(1)}`)
-  const confirmed = window.confirm(
-    t('admin.users.platformQuota.reset.confirm', { platform, window: windowLabel })
+  const userId = props.user?.id
+  const confirmed = await requestConfirmation(
+    t('admin.users.platformQuota.reset.confirm', { platform, window: windowLabel }),
+    { danger: true }
   )
-  if (!confirmed) return
+  if (!confirmed || !props.show || props.user?.id !== userId) return
   const key = `${platform}.${quotaWindow}`
   resetting[key] = true
   try {

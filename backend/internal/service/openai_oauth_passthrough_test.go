@@ -1858,6 +1858,58 @@ func TestOpenAIGatewayService_APIKeyPassthrough_PoolModeConfigured5xxRetriesSame
 	require.False(t, c.Writer.Written())
 }
 
+func TestFireCyberRelayPassthrough(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		marked bool
+	}{
+		{"bilingual", 403, `{"error":{"message":"该会话已被网络安全策略屏蔽，请开启新会话 / This session is blocked by cyber-security policy, please start a new session"}}`, false},
+		{"session", 403, `{"error":{"code":"session_blocked_by_cyber_policy"}}`, false},
+		{"plain", 403, "This session is blocked by cyber-security policy, please start a new session", false},
+		{"policy", 400, `{"error":{"code":"cyber_policy","message":"blocked"}}`, true},
+		{"stream", 200, compatCyberUpstreamSSE(), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			body := []byte(`{"model":"gpt-5.2","input":"hello","stream":true}`)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+			contentType := "application/json"
+			if tc.status == http.StatusOK {
+				contentType = "text/event-stream"
+			}
+			svc := &OpenAIGatewayService{
+				cfg: &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}},
+				httpUpstream: &httpUpstreamRecorder{resp: &http.Response{
+					StatusCode: tc.status,
+					Header:     http.Header{"Content-Type": []string{contentType}},
+					Body:       io.NopCloser(strings.NewReader(tc.body)),
+				}},
+			}
+			account := &Account{
+				ID: 129, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Concurrency: 1,
+				Credentials: map[string]any{"api_key": "sk-test", "base_url": "https://api.example.test", "pool_mode": true},
+				Extra:       map[string]any{"openai_passthrough": true}, Status: StatusActive, Schedulable: true,
+			}
+			result, err := svc.Forward(context.Background(), c, account, body)
+			require.Error(t, err)
+			var failover *UpstreamFailoverError
+			require.False(t, errors.As(err, &failover))
+			require.Equal(t, tc.marked, GetOpsCyberPolicy(c) != nil)
+			if tc.status == http.StatusOK {
+				require.Equal(t, http.StatusOK, rec.Code)
+				require.Contains(t, rec.Body.String(), `"code":"upstream_cyber_policy"`)
+				return
+			}
+			require.Nil(t, result)
+			require.Equal(t, http.StatusForbidden, rec.Code)
+			require.Equal(t, "upstream_cyber_policy", gjson.Get(rec.Body.String(), "error.code").String())
+		})
+	}
+}
+
 func TestOpenAIGatewayService_APIKeyPassthrough_PoolModeAuthErrorsTriggerFailover(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	tests := []struct {

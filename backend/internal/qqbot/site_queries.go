@@ -28,6 +28,9 @@ func (q siteQuery) validate() error {
 	if q.Page < 0 || q.Page > 10000 {
 		return errors.New("查询页码须为 1 到 10000 的整数")
 	}
+	if (q.Kind == "model_price" || q.Kind == "channel_status") && q.Page > 1 {
+		return errors.New("模型价格和渠道状态查询无需翻页")
+	}
 	switch q.Kind {
 	case "model_price":
 		if q.Activity != "" {
@@ -70,8 +73,10 @@ type SiteQueryDecision struct {
 	DurationMS int64  `json:"duration_ms"`
 }
 type SiteQueryResult struct {
-	Text     string            `json:"text"`
-	Decision SiteQueryDecision `json:"decision"`
+	blocks    []string          // Complete price tiers or channel groups for QQ delivery.
+	usageCard *todayUsageReport // Private delivery only. Never serialized or stored in chat history.
+	Text      string            `json:"text"`
+	Decision  SiteQueryDecision `json:"decision"`
 }
 
 func siteQueryOutcome(text, status, code string) SiteQueryResult {
@@ -96,7 +101,7 @@ func (s *Service) querySiteInfoDetailed(ctx context.Context, c Config, j Job, q 
 	case "model_price":
 		result = s.querySiteModelPrice(queryCtx, c, j, q, now)
 	case "channel_status":
-		result = s.querySiteChannelStatus(queryCtx, q)
+		result = s.querySiteChannelStatus(queryCtx)
 	case "activity_rules":
 		result = s.querySiteActivityRules(queryCtx, c, j, q)
 	case "account_balance", "today_usage", "lottery_chances":
@@ -104,7 +109,14 @@ func (s *Service) querySiteInfoDetailed(ctx context.Context, c Config, j Job, q 
 	}
 	result.Decision.Kind, result.Decision.Model, result.Decision.Activity, result.Decision.Page = q.Kind, q.Model, q.Activity, q.Page
 	result.Decision.DurationMS = time.Since(now).Milliseconds()
-	result.Text += "\n\n查询时间：" + time.Now().In(time.FixedZone("Asia/Shanghai", 8*3600)).Format("2006-01-02 15:04:05（北京时间）")
+	if result.usageCard == nil {
+		stamp := "查询时间：" + time.Now().In(time.FixedZone("Asia/Shanghai", 8*3600)).Format("2006-01-02 15:04:05（北京时间）")
+		result.Text += "\n\n" + stamp
+		if len(result.blocks) > 0 {
+			// Long reports can exhaust QQ's passive replies before reaching the last block.
+			result.blocks = append([]string{stamp}, result.blocks...)
+		}
+	}
 	return result, nil
 }
 
@@ -123,10 +135,10 @@ func (s *Service) querySiteModelPrice(ctx context.Context, c Config, j Job, q si
 	if len(blocks) == 0 {
 		return siteQueryOutcome("未找到该模型价格，请核对名称或查看网站。", "not_found", "model_not_found")
 	}
-	return siteQueryPageResult(blocks, q.Page, "价格 "+replyPlainLabel(q.Model))
+	return siteQueryBlocksResult(blocks)
 }
 
-func (s *Service) querySiteChannelStatus(ctx context.Context, q siteQuery) SiteQueryResult {
+func (s *Service) querySiteChannelStatus(ctx context.Context) SiteQueryResult {
 	if s.channelStatus == nil {
 		return siteQueryOutcome("渠道状态暂时不可用，请稍后重试。", "unavailable", "provider_unavailable")
 	}
@@ -141,51 +153,32 @@ func (s *Service) querySiteChannelStatus(ctx context.Context, q siteQuery) SiteQ
 			return siteQueryOutcome("渠道状态查询失败，请稍后重试。", "failed", "provider_failed")
 		}
 	}
-	return siteQueryPageResult(formatChannelStatus(report), q.Page, "渠道状态")
+	return siteQueryBlocksResult(formatChannelStatus(report))
 }
-func siteQueryPageResult(blocks []string, page int, command string) SiteQueryResult {
-	status, code := "succeeded", ""
-	if len(blocks) == 0 {
-		status, code = "not_found", "no_data"
-	} else if page < 0 || page > (len(blocks)+4)/5 {
-		status, code = "not_found", "page_out_of_range"
-	}
-	return siteQueryOutcome(siteQueryPage(blocks, page, command), status, code)
+func siteQueryBlocksResult(blocks []string) SiteQueryResult {
+	result := siteQueryOutcome(strings.Join(blocks, "\n\n"), "succeeded", "")
+	result.blocks = blocks
+	return result
 }
 
-// Keep complete provider blocks and reuse the command's five-block page size.
-// Large results remain explicitly accessible instead of truncating price tiers.
-func siteQueryPage(blocks []string, page int, command string) string {
+func siteActivityRulesPage(blocks []string, page int) SiteQueryResult {
 	if len(blocks) == 0 {
-		return "暂无内容。"
-	}
-	if page == 0 {
-		page = 1
+		return siteQueryOutcome("暂无内容。", "not_found", "no_data")
 	}
 	pages := (len(blocks) + 4) / 5
 	if page < 1 || page > pages {
-		return fmt.Sprintf("查询结果共 %d 页，请指定有效页码。", pages)
+		return siteQueryOutcome(fmt.Sprintf("共 %d 页，请指定页码。", pages), "not_found", "page_out_of_range")
 	}
 	body := strings.Join(blocks[(page-1)*5:min(page*5, len(blocks))], "\n\n")
 	if utf8.RuneCountInString(body) > 5000 {
-		if command == "" {
-			return "查询结果较长，请缩小范围到具体活动后再查询。"
-		}
-		if page > 1 {
-			command += fmt.Sprintf(" %d", page)
-		}
-		return "查询结果较长，请通过 " + command + " 查看完整内容。"
-	}
-	if pages > 1 {
+		body = "内容较多，请指定活动。"
+	} else if pages > 1 {
 		body += fmt.Sprintf("\n\n第 %d/%d 页", page, pages)
 		if page < pages {
 			body += fmt.Sprintf("\n可继续查询第 %d 页", page+1)
-			if command != "" {
-				body += fmt.Sprintf("；指令：%s %d", command, page+1)
-			}
 		}
 	}
-	return body
+	return siteQueryOutcome(body, "succeeded", "")
 }
 
 func (s *Service) querySiteActivityRules(ctx context.Context, c Config, j Job, q siteQuery) SiteQueryResult {
@@ -239,7 +232,7 @@ func (s *Service) querySiteActivityRules(ctx context.Context, c Config, j Job, q
 		return siteQueryOutcome("活动规则查询失败，请稍后重试。", "failed", "config_read_failed")
 	}
 	body := strings.Join(sections, "\n\n") + "\n\n以上仅为当前活动规则；未查询个人资格或进度，未执行签到、抽奖或发奖。"
-	return siteQueryPageResult(paginateCommand(body), q.Page, "")
+	return siteActivityRulesPage(paginateCommand(body), q.Page)
 }
 
 func siteRuleMoney(amount float64) string {
@@ -274,7 +267,7 @@ func siteCheckinRules(c CheckinConfig) string {
 	if c.CouponQuantity > 0 {
 		amount += fmt.Sprintf(" + 充值优惠券 × %d", c.CouponQuantity)
 	}
-	text := "📅 **签到规则**\n每日签到一次（北京时间）\n奖励：" + amount + "\n充值条件：" + c.describe() + "\n参与：签到"
+	text := "📅 **签到规则**\n每日签到一次（北京时间）\n奖励：" + amount + "\n参与条件：" + c.describe() + "\n" + c.countingDescription() + "\n参与：签到"
 	if reward := c.streakReward(); reward.enabled() {
 		text += fmt.Sprintf("\n连续签到每 %d 天奖励：%s", c.streakDays(), reward.description())
 		text += siteRuleClaimInstructions(reward)
@@ -291,7 +284,7 @@ func siteCheckinRules(c CheckinConfig) string {
 		if milestone.Repeat {
 			mode, frequency = "每累计签到", "达标可重复获得"
 		}
-		text += fmt.Sprintf("\n\n%s：%s %d 天\n奖励：%s（%s）", replyPlainLabel(milestone.Name), mode, milestone.Days, milestone.Reward.description(), frequency)
+		text += fmt.Sprintf("\n%s：%s %d 天 → %s（%s）", replyPlainLabel(milestone.Name), mode, milestone.Days, milestone.Reward.description(), frequency)
 		text += siteRuleClaimInstructions(milestone.Reward)
 	}
 	return text
@@ -309,9 +302,6 @@ func siteLotteryRules(c LotteryConfig) string {
 		return "🎉 **抽奖规则**\n抽奖活动未开启。"
 	}
 	text := fmt.Sprintf("🎉 **%s**", replyPlainLabel(c.Title))
-	if c.rechargeRuleEnabled() {
-		text += fmt.Sprintf("\n累计有效充值每满 %s 送 %d 次", siteRuleMoney(c.RechargeStep), c.ChancesPerStep)
-	}
 	text += "\n每次抽奖消耗 1 次；可发送 抽奖 1～10 连抽\n需绑定网站账号。\n\n**普通奖池**"
 	for _, p := range c.Prizes {
 		text += fmt.Sprintf("\n\n%s\n%s（概率 %.2f%%）", replyPlainLabel(p.Name), lotteryPrizeDescription(p), float64(p.ProbabilityBPS)/100)
@@ -328,18 +318,12 @@ func siteLotteryRules(c LotteryConfig) string {
 func siteGrowthRules(c GrowthConfig) string {
 	text := "🌱 **成长任务规则**"
 	count := 0
-	hasLotteryRecharge := false
 	for _, set := range []struct {
 		tasks    []GrowthTask
 		periodic bool
 	}{{c.tasks(), false}, {c.PeriodicTasks, true}} {
 		for _, task := range set.tasks {
-			if !task.Enabled || !task.reward().enabled() {
-				continue
-			}
-			if task.LiveLotteryRecharge {
-				hasLotteryRecharge = true
-				text += fmt.Sprintf("\n\n**%s**\n累计有效充值每满 %s 送 %d 次，抽奖时实时计算。", replyPlainLabel(task.Name), siteRuleMoney(task.Target), task.reward().Quantity)
+			if !task.Enabled || !task.reward().enabled() || task.retiredLotteryRecharge {
 				continue
 			}
 			count++
@@ -364,9 +348,6 @@ func siteGrowthRules(c GrowthConfig) string {
 		}
 	}
 	if count == 0 {
-		if hasLotteryRecharge {
-			return text + "\n\n需绑定网站账号。\n个人进度：成长任务"
-		}
 		return text + "\n暂无已开启的成长任务。"
 	}
 	return text + "\n\n需绑定网站账号；达标自动发放，实物及自定义奖品由管理员交付。\n个人进度：成长任务"
@@ -377,7 +358,7 @@ func siteGrowthTarget(t GrowthTask) string {
 	case "binding":
 		return "完成账号绑定"
 	case "usage_count":
-		return fmt.Sprintf("成功 API 调用累计 %.0f 次", t.Target)
+		return fmt.Sprintf("成功 API 调用累计 %.0f 次（%s）", t.Target, qualifyingUsageDescription)
 	case "usage_days":
 		return fmt.Sprintf("完成 API 调用的活跃日期达到 %.0f 天", t.Target)
 	case "model_count":

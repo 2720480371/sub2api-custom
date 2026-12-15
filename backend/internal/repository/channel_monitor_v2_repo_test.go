@@ -67,14 +67,15 @@ func TestChannelMonitorV2MatrixIncludesCorrespondingGroupRateWithoutTraffic(t *t
 				GroupIDs:  []int64{7, 8, 9},
 			}
 			mock.ExpectQuery("SELECT usage_coverage_start").WillReturnRows(sqlmock.NewRows([]string{"usage", "error", "through", "computed", "backfill"}).AddRow(start, start, filter.End, filter.End, start))
+			// Group metadata is loaded first so empty configured groups can be seeded.
+			mock.ExpectQuery("SELECT id, COALESCE.*rate_multiplier FROM groups").WithArgs(pq.Array([]int64{7, 8, 9})).WillReturnRows(sqlmock.NewRows([]string{"id", "name", "platform", "rate_multiplier"}).
+				AddRow(7, "Discount", "openai", .5).
+				AddRow(8, "Free", "openai", 0))
 			// An inactive historical group can still have traffic while it no longer has current group metadata.
 			mock.ExpectQuery("SELECT .*m.platform,(m|visible).group_id").WillReturnRows(sqlmock.NewRows([]string{
 				"bucket", "platform", "group_id", "group_name", "model", "success", "errors", "upstream_affected", "upstream_attempts", "input", "cache_eligible_input", "output", "cache_creation", "cache_read", "cache_eligible_creation", "cache_eligible_read", "ttft_sum", "ttft_count", "duration_sum", "duration_count",
 			}).AddRow(start, "openai", 9, "Historical", "gpt-5", 1, 0, 0, 1, 10, 10, 5, 0, 0, 0, 0, 100, 1, 200, 1))
 			mock.ExpectQuery("SELECT .*h.platform,(h|visible).group_id").WillReturnRows(sqlmock.NewRows([]string{"bucket", "platform", "group_id", "model", "user_id", "metric", "upper_bound", "count"}))
-			mock.ExpectQuery("SELECT id, COALESCE.*rate_multiplier FROM groups").WithArgs(pq.Array([]int64{7, 8, 9})).WillReturnRows(sqlmock.NewRows([]string{"id", "name", "platform", "rate_multiplier"}).
-				AddRow(7, "Discount", "openai", .5).
-				AddRow(8, "Free", "openai", 0))
 			mock.ExpectQuery("percentile_cont").WillReturnRows(sqlmock.NewRows([]string{"platform", "group_id", "model", "user_id", "bucket", "p50", "samples"}))
 
 			repo := &channelMonitorV2Repository{db: db}
@@ -224,6 +225,33 @@ func TestChannelMonitorV2WhereRejectsOrdinaryViewerWithNoAllowedGroups(t *testin
 	where, _ := channelMonitorV2Where(filter, cfg, "m")
 	require.Contains(t, where, "FALSE")
 	require.NotContains(t, where, "m.group_id = ANY")
+}
+
+func TestChannelMonitorV2GroupSourcesAuthorizeDisplayBeforeExpandingTraffic(t *testing.T) {
+	cfg := service.ChannelMonitorV2Config{
+		GroupSources: map[int64][]int64{20: {10, 11}},
+	}
+	for _, test := range []struct {
+		name             string
+		filter           service.ChannelMonitorV2Filter
+		display, sources []int64
+		empty            bool
+	}{
+		{"all groups", service.ChannelMonitorV2Filter{}, nil, nil, false},
+		{"display group", service.ChannelMonitorV2Filter{RestrictGroups: true, AllowedGroupIDs: []int64{20}}, []int64{20}, []int64{20, 10, 11}, false},
+		{"hidden source alone", service.ChannelMonitorV2Filter{RestrictGroups: true, AllowedGroupIDs: []int64{10}}, nil, nil, true},
+		{"source cannot be requested", service.ChannelMonitorV2Filter{GroupIDs: []int64{10}}, nil, nil, true},
+		{"other visible group", service.ChannelMonitorV2Filter{RestrictGroups: true, AllowedGroupIDs: []int64{10, 30}}, []int64{30}, []int64{30}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			display, empty := channelMonitorV2ScopedGroupIDs(test.filter, cfg)
+			require.Equal(t, test.empty, empty)
+			require.ElementsMatch(t, test.display, display)
+			sources, empty := channelMonitorV2SourceGroupIDs(test.filter, cfg)
+			require.Equal(t, test.empty, empty)
+			require.ElementsMatch(t, test.sources, sources)
+		})
+	}
 }
 
 func TestChannelMonitorV2CatalogKeepsViewerScopeWhileIgnoringPickerFilters(t *testing.T) {

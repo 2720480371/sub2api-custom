@@ -51,7 +51,7 @@ func testDB(t *testing.T) *sql.DB {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	_, err = db.Exec(`CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
- CREATE TABLE users(id BIGSERIAL PRIMARY KEY,email TEXT NOT NULL DEFAULT '',balance NUMERIC(20,8) NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'active',deleted_at TIMESTAMPTZ,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+ CREATE TABLE users(id BIGSERIAL PRIMARY KEY,email TEXT NOT NULL DEFAULT '',username TEXT NOT NULL DEFAULT '',balance NUMERIC(20,8) NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'active',deleted_at TIMESTAMPTZ,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
  CREATE TABLE redeem_codes(id BIGSERIAL PRIMARY KEY,code VARCHAR(32) UNIQUE NOT NULL,type VARCHAR(20),value NUMERIC(20,8),status TEXT,used_by BIGINT REFERENCES users(id),used_at TIMESTAMPTZ,notes TEXT);`)
 	require.NoError(t, err)
 	raw, err := migrations.FS.ReadFile("271_qq_bot.sql")
@@ -60,6 +60,12 @@ func testDB(t *testing.T) *sql.DB {
 	require.NoError(t, err)
 	_, err = db.Exec(string(raw))
 	require.NoError(t, err)
+	countingSQL, err := migrations.FS.ReadFile("378_qq_bot_checkin_counting.sql")
+	require.NoError(t, err)
+	for range 2 {
+		_, err = db.Exec(string(countingSQL))
+		require.NoError(t, err)
+	}
 	querySQL, err := migrations.FS.ReadFile("327_qq_bot_site_queries.sql")
 	require.NoError(t, err)
 	for range 2 {
@@ -168,6 +174,12 @@ func testDB(t *testing.T) *sql.DB {
 		_, err = db.Exec(string(raw))
 		require.NoError(t, err)
 	}
+	raw, err = migrations.FS.ReadFile("381_qq_bot_retire_lottery_recharge.sql")
+	require.NoError(t, err)
+	for range 2 {
+		_, err = db.Exec(string(raw))
+		require.NoError(t, err)
+	}
 	raw, err = migrations.FS.ReadFile("280_qq_bot_reward_redemption.sql")
 	require.NoError(t, err)
 	for range 2 {
@@ -198,6 +210,10 @@ func testDB(t *testing.T) *sql.DB {
 		_, err = db.Exec(string(raw))
 		require.NoError(t, err)
 	}
+	raw, err = migrations.FS.ReadFile("382_qq_bot_periodic_growth_window.sql")
+	require.NoError(t, err)
+	_, err = db.Exec(string(raw))
+	require.NoError(t, err)
 	raw, err = migrations.FS.ReadFile("353_qq_bot_growth_amount_days.sql")
 	require.NoError(t, err)
 	for range 2 {
@@ -228,6 +244,18 @@ func testDB(t *testing.T) *sql.DB {
 		_, err = db.Exec(string(reportSQL))
 		require.NoError(t, err)
 	}
+	raw, err = migrations.FS.ReadFile("383_qq_bot_group_pets.sql")
+	require.NoError(t, err)
+	_, err = db.Exec(string(raw))
+	require.NoError(t, err)
+	raw, err = migrations.FS.ReadFile("384_qq_bot_pet_looks.sql")
+	require.NoError(t, err)
+	_, err = db.Exec(string(raw))
+	require.NoError(t, err)
+	raw, err = migrations.FS.ReadFile("387_qq_bot_pet_portrait_draft.sql")
+	require.NoError(t, err)
+	_, err = db.Exec(string(raw))
+	require.NoError(t, err)
 	return db
 }
 func savedBot(t *testing.T, db *sql.DB) *Service {

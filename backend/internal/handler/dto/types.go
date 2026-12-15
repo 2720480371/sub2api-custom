@@ -41,6 +41,7 @@ type User struct {
 // AdminUser 是管理员接口使用的 user DTO（包含敏感/内部字段）。
 // 注意：普通用户接口不得返回 notes 等管理员备注信息。
 type AdminUser struct {
+	Tags []service.UserTag `json:"tags,omitempty"`
 	User
 
 	Notes      string     `json:"notes"`
@@ -219,7 +220,6 @@ type AdminGroup struct {
 }
 
 type Account struct {
-	ExcelBPSCredentialState *service.ExcelBPSCredentialState `json:"excel_bps_credential_state,omitempty"`
 	// Redacted ticket summaries contain no reusable turn-state, cookies or credentials.
 	CodexTurnTickets []service.OpenAICodexTicketStatus `json:"codex_turn_tickets,omitempty"`
 	ID               int64                             `json:"id"`
@@ -354,12 +354,11 @@ type Account struct {
 // repeated account_groups and groups object graphs. Fetch /admin/accounts/:id
 // for the complete Account DTO when editing or inspecting an account.
 type AccountListItem struct {
-	ExcelBPSCredentialState *service.ExcelBPSCredentialState `json:"excel_bps_credential_state,omitempty"`
-	ID                      int64                            `json:"id"`
-	Name                    string                           `json:"name"`
-	Notes                   *string                          `json:"notes"`
-	Platform                string                           `json:"platform"`
-	Type                    string                           `json:"type"`
+	ID       int64   `json:"id"`
+	Name     string  `json:"name"`
+	Notes    *string `json:"notes"`
+	Platform string  `json:"platform"`
+	Type     string  `json:"type"`
 
 	Credentials       map[string]any                 `json:"credentials,omitempty"`
 	CredentialsStatus map[string]bool                `json:"credentials_status,omitempty"`
@@ -710,6 +709,7 @@ type UsageLog struct {
 
 // AdminUsageLog 是管理员接口使用的 usage log DTO（包含管理员字段）。
 type AdminUsageLog struct {
+	GroupPrice *service.GroupPrice `json:"group_price,omitempty"`
 	UsageLog
 
 	QualityUsage *service.ScheduledTestTokenUsage `json:"quality_usage,omitempty"`

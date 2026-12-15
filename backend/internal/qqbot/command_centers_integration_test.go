@@ -13,7 +13,7 @@ import (
 )
 
 func TestSplitCommandsKeepRepliesFocusedAndDeduplicateDraw(t *testing.T) {
-	s, db, c, uid, _ := lotteryFixture(t, 20)
+	s, db, c, uid, _ := lotteryFixture(t, 2)
 	insightsUsageTable(t, db)
 	ctx := context.Background()
 	require.NoError(t, s.SaveCheckinConfig(WithCheckinSection(ctx, "tasks"), CheckinConfig{
@@ -37,11 +37,11 @@ func TestSplitCommandsKeepRepliesFocusedAndDeduplicateDraw(t *testing.T) {
 		cmd, want string
 		absent    []string
 	}{
-		{"/我的余额", "USD 12.50", []string{"今日用量", "累计奖励", "剩余抽奖"}},
-		{"我的余额", "USD 12.50", []string{"今日用量", "累计奖励", "剩余抽奖"}},
-		{"/余额", "USD 12.50", []string{"今日用量", "累计奖励", "剩余抽奖"}},
-		{"余额", "USD 12.50", []string{"今日用量", "累计奖励", "剩余抽奖"}},
-		{"/今日用量", "今日用量", []string{"账户额度", "累计奖励", "抽奖次数"}},
+		{"/我的余额", "已私发", []string{"USD 12.50", "今日用量", "累计奖励", "剩余抽奖"}},
+		{"我的余额", "已私发", []string{"USD 12.50", "今日用量", "累计奖励", "剩余抽奖"}},
+		{"/余额", "已私发", []string{"USD 12.50", "今日用量", "累计奖励", "剩余抽奖"}},
+		{"余额", "已私发", []string{"USD 12.50", "今日用量", "累计奖励", "剩余抽奖"}},
+		{"/今日用量", "已私发", []string{"账户额度", "累计奖励", "抽奖次数"}},
 		{"/我的奖励", "奖励", []string{"今日用量", "抽奖规则", "成长任务"}},
 		{"/抽奖次数", "剩余", []string{"今日用量", "邀请规则"}},
 		{"/我的邀请", "邀请", []string{"今日用量", "成长任务"}},
@@ -55,18 +55,18 @@ func TestSplitCommandsKeepRepliesFocusedAndDeduplicateDraw(t *testing.T) {
 		}
 	}
 	enqueue("growth", "/成长任务")
-	require.Contains(t, (*replies)[len(*replies)-1].text(), "已自动发放")
+	require.Contains(t, (*replies)[len(*replies)-1].text(), "等待生效后绑定")
 	require.NotContains(t, (*replies)[len(*replies)-1].text(), "/福利")
 	state, err := s.LotteryState(ctx, uid)
 	require.NoError(t, err)
-	require.EqualValues(t, 4, state.Remaining)
+	require.EqualValues(t, 2, state.Remaining)
 	enqueue("draw", "/抽奖")
 	require.Contains(t, (*replies)[len(*replies)-1].text(), "抽奖结果")
 	enqueue("draw", "/抽奖")
 	state, err = s.LotteryState(ctx, uid)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, state.Used)
-	require.EqualValues(t, 3, state.Remaining)
+	require.EqualValues(t, 1, state.Remaining)
 	before := len(*replies)
 	for i, cmd := range []string{"/我的", "/福利", "/福利 抽奖", "/领取任务 1", "/奖励兑换 old-code"} {
 		enqueue(fmt.Sprintf("retired-%d", i), cmd)
@@ -78,5 +78,5 @@ func TestSplitCommandsKeepRepliesFocusedAndDeduplicateDraw(t *testing.T) {
 	require.Contains(t, (*replies)[len(*replies)-1].text(), "用法")
 	state, err = s.LotteryState(ctx, uid)
 	require.NoError(t, err)
-	require.EqualValues(t, 3, state.Remaining)
+	require.EqualValues(t, 1, state.Remaining)
 }
