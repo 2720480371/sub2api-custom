@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"html"
+	"log/slog"
 	"math"
 	"sort"
 	"strconv"
@@ -25,10 +27,17 @@ import (
 )
 
 var (
-	ErrAPIKeyNotFound       = infraerrors.NotFound("API_KEY_NOT_FOUND", "api key not found")
-	ErrGroupNotAllowed      = infraerrors.Forbidden("GROUP_NOT_ALLOWED", "user is not allowed to bind this group")
+	ErrAPIKeyNotFound  = infraerrors.NotFound("API_KEY_NOT_FOUND", "api key not found")
+	ErrGroupNotAllowed = infraerrors.Forbidden("GROUP_NOT_ALLOWED", "user is not allowed to bind this group")
+	// ErrAPIKeyExists is internal only: it may describe a unique-constraint race
+	// or an existing key owned by another user. It must never reach API clients,
+	// otherwise key creation becomes an API key existence oracle.
+	ErrAPIKeyExists = infraerrors.Conflict("API_KEY_EXISTS", "api key already exists")
+	// ErrAPIKeyUnavailable is the single client-facing rejection for custom keys.
+	// It intentionally does not distinguish a malformed key from a collision with
+	// an existing key, so callers cannot probe which keys exist.
+	ErrAPIKeyUnavailable    = infraerrors.BadRequest("API_KEY_UNAVAILABLE", "unable to use this key, please choose another")
 	ErrFallbackGroupInvalid = infraerrors.BadRequest("FALLBACK_GROUP_INVALID", "fallback group must differ from the primary group and use the same platform")
-	ErrAPIKeyExists         = infraerrors.Conflict("API_KEY_EXISTS", "api key already exists")
 	ErrAPIKeyTooShort       = infraerrors.BadRequest("API_KEY_TOO_SHORT", "api key must be at least 16 characters")
 	ErrAPIKeyInvalidChars   = infraerrors.BadRequest("API_KEY_INVALID_CHARS", "api key can only contain letters, numbers, underscores, and hyphens")
 	ErrAPIKeyRateLimited    = infraerrors.TooManyRequests("API_KEY_RATE_LIMITED", "too many failed attempts, please try again later")
@@ -577,17 +586,21 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 	}
 
 	var key string
+	isCustomKey := req.CustomKey != nil && *req.CustomKey != ""
 
 	// 判断是否使用自定义Key
-	if req.CustomKey != nil && *req.CustomKey != "" {
+	if isCustomKey {
 		// 检查限流（仅对自定义key进行限流）
 		if err := s.checkAPIKeyRateLimit(ctx, userID); err != nil {
 			return nil, err
 		}
 
-		// 验证自定义Key格式
+		// 验证自定义Key格式。具体的失败原因只写入服务端日志：
+		// 客户端错误必须与"Key 已被占用"完全一致，否则创建接口会变成
+		// API Key 存在性探测器。
 		if err := s.ValidateCustomKey(*req.CustomKey); err != nil {
-			return nil, err
+			slog.Info("custom_api_key_rejected", "user_id", userID, "reason", "invalid_format", "detail", err)
+			return nil, ErrAPIKeyUnavailable
 		}
 
 		// 检查Key是否已存在
@@ -596,9 +609,10 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 			return nil, fmt.Errorf("check key exists: %w", err)
 		}
 		if exists {
-			// Key已存在，增加错误计数
+			// Key已存在，增加错误计数；响应与格式错误保持一致，不暴露存在性。
 			s.incrementAPIKeyErrorCount(ctx, userID)
-			return nil, ErrAPIKeyExists
+			slog.Warn("custom_api_key_rejected", "user_id", userID, "reason", "already_exists")
+			return nil, ErrAPIKeyUnavailable
 		}
 
 		key = *req.CustomKey
@@ -639,6 +653,13 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 	}
 
 	if err := s.apiKeyRepo.Create(ctx, apiKey); err != nil {
+		// 并发创建可能在校验之后抢到同一个 Key（唯一约束冲突），
+		// 对外仍返回同一个通用错误，避免泄露存在性。
+		if isCustomKey && errors.Is(err, ErrAPIKeyExists) {
+			s.incrementAPIKeyErrorCount(ctx, userID)
+			slog.Warn("custom_api_key_rejected", "user_id", userID, "reason", "already_exists")
+			return nil, ErrAPIKeyUnavailable
+		}
 		return nil, fmt.Errorf("create api key: %w", err)
 	}
 
@@ -1226,9 +1247,62 @@ func (s *APIKeyService) GetUserGroupRates(ctx context.Context, userID int64) (ma
 	if s.userGroupRateRepo == nil {
 		return nil, nil
 	}
-	rates, err := s.userGroupRateRepo.GetByUserID(ctx, userID)
+	rates, err := effectiveUserRates(ctx, s.userGroupRateRepo, userID)
 	if err != nil {
 		return nil, fmt.Errorf("get user group rates: %w", err)
+	}
+	return rates, nil
+}
+
+// GetAvailableGroupPriceDetails exposes an override and its effective source only
+// for groups the caller can currently bind. Groups without an override are omitted.
+func (s *APIKeyService) GetAvailableGroupPriceDetails(ctx context.Context, userID int64) (map[int64]GroupPrice, error) {
+	prices := make(map[int64]GroupPrice)
+	if s.userGroupRateRepo == nil {
+		return prices, nil
+	}
+
+	if reader, ok := s.userGroupRateRepo.(effectiveGroupPriceReader); ok {
+		var err error
+		prices, err = reader.EffectiveGroupPrices(ctx, userID)
+		if err != nil {
+			return nil, fmt.Errorf("get user group price details: %w", err)
+		}
+	} else {
+		rates, err := s.userGroupRateRepo.GetByUserID(ctx, userID)
+		if err != nil {
+			return nil, fmt.Errorf("get user group rates: %w", err)
+		}
+		for groupID, rate := range rates {
+			prices[groupID] = GroupPrice{Rate: rate, Source: "personal"}
+		}
+	}
+
+	if len(prices) == 0 {
+		return prices, nil
+	}
+	available, err := s.GetAvailableGroups(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	visible := make(map[int64]GroupPrice)
+	for _, group := range available {
+		if price, ok := prices[group.ID]; ok {
+			visible[group.ID] = price
+		}
+	}
+	return visible, nil
+}
+
+// GetAvailableGroupRates exposes only rates for groups the caller can currently bind.
+func (s *APIKeyService) GetAvailableGroupRates(ctx context.Context, userID int64) (map[int64]float64, error) {
+	prices, err := s.GetAvailableGroupPriceDetails(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	rates := make(map[int64]float64, len(prices))
+	for groupID, price := range prices {
+		rates[groupID] = price.Rate
 	}
 	return rates, nil
 }

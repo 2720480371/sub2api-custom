@@ -98,11 +98,24 @@ func (s *adminServiceImpl) GetUser(ctx context.Context, id int64) (*User, error)
 			user.GroupRates = rates
 		}
 	}
+	return s.withAdminUserTags(ctx, user)
+}
+
+func (s *adminServiceImpl) withAdminUserTags(ctx context.Context, user *User) (*User, error) {
+	tags, err := userTagsByID(ctx, s.userRepo, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	user.Tags = tags
 	return user, nil
 }
 
 func (s *adminServiceImpl) GetUserIncludeDeleted(ctx context.Context, id int64) (*User, error) {
-	return s.userRepo.GetByIDIncludeDeleted(ctx, id)
+	user, err := s.userRepo.GetByIDIncludeDeleted(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.withAdminUserTags(ctx, user)
 }
 
 // normalizeUserRole 校验并归一化角色输入。

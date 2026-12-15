@@ -64,10 +64,17 @@ export interface UserProfileSourceContext {
   provider_label?: string | null
 }
 
+export interface UserTag {
+  id: number
+  name: string
+  color: string
+}
+
 export interface User {
   id: number
   username: string
   email: string
+  tags?: UserTag[]
   avatar_url?: string | null
   avatar_source?: string | UserProfileSourceContext | null
   username_source?: string | UserProfileSourceContext | null
@@ -210,7 +217,6 @@ export interface LoginAgreementDocument {
 }
 
 export interface PublicSettings {
-  excel_bps_enabled?: boolean
   openai_codex_ticket_enabled?: boolean
   registration_enabled: boolean
   email_verify_enabled: boolean
@@ -702,6 +708,8 @@ export interface CodexModelsManifestConfig {
   enabled: boolean
   account_ids: number[]
   fallback_to_scheduler: boolean
+  // Keep upstream-hidden Codex automatic modes (codex-auto-*) in the manifest.
+  keep_hidden_auto_modes?: boolean
 }
 
 export type CompositeRouteMatchType = 'exact' | 'prefix'
@@ -716,7 +724,7 @@ export type CompositeRouteEndpoint =
   | 'images'
   | 'gemini'
 
-export type CompositeRouteSource = 'route' | 'detector' | string
+export type CompositeRouteSource = 'route' | 'account_model' | 'account_pool' | 'detector' | string
 
 export interface CompositeModelRoute {
   id: number
@@ -756,6 +764,7 @@ export interface CompositeRouteDecision {
   public_model: string
   target_platform: Exclude<GroupPlatform, 'composite'> | ''
   upstream_model: string
+  candidate_platforms?: Array<Exclude<GroupPlatform, 'composite'>>
   endpoint: CompositeRouteEndpoint
   route?: CompositeModelRoute
   reason?: string
@@ -975,7 +984,7 @@ export interface UpdateGroupRequest {
 // ==================== Account & Proxy Types ====================
 
 /** 前端内置专属界面（图标、配色、表单等）的平台。 */
-export type KnownAccountPlatform = 'anthropic' | 'openai' | 'gemini' | 'antigravity' | 'grok' | 'kimi' | 'zhipu' | 'deepseek' | 'minimax' | 'opencode_go' | 'typesafe' | 'command_code' | 'cline'
+export type KnownAccountPlatform = 'anthropic' | 'openai' | 'gemini' | 'antigravity' | 'grok' | 'kimi' | 'zhipu' | 'deepseek' | 'minimax' | 'opencode_go' | 'typesafe' | 'command_code' | 'cline' | 'ollama_cloud'
 /**
  * 账号平台：内置平台，或后端平台清单中新登记的平台（任意字符串）。
  * `string & {}` 保留内置平台的字面量补全。
@@ -1216,6 +1225,12 @@ export interface OllamaCloudUsageSnapshot {
 export interface OllamaCloudUsageState {
   account_id: number
   eligible: boolean
+  /** eligible=false 的原因码（后端 EligibleReason，"" 缺省表示合格）。 */
+  eligible_reason?: 'platform_not_eligible' | 'wrong_account_type' | 'unsupported_base_url'
+  /** 双额度模式：legacy=5h/7d 滚动窗口，credits=月度美元信用池；非 ollama_cloud 平台缺省。 */
+  mode?: 'ollama_legacy' | 'ollama_credits'
+  /** credits 模式的月度信用池（USD，credentials.monthly_credit_usd）；未录入时缺省。 */
+  monthly_credit_usd?: number
   configured: boolean
   auto_refresh_enabled: boolean
   encryption_key_configured: boolean
@@ -1301,16 +1316,7 @@ export interface GrokModelDiagnostics {
   mappings: GrokModelDiagnosticItem[]
 }
 
-export interface ExcelBPSCredentialState {
-  status: string
-  expires_at?: string
-  observed_at?: string
-  error_code?: string
-  requires_manual_resume?: boolean
-}
-
 export interface Account {
-  excel_bps_credential_state?: ExcelBPSCredentialState
   id: number
   name: string
   notes?: string | null
@@ -1342,6 +1348,8 @@ export interface Account {
     }
     codex_referral_snapshot?: import('./openaiReferrals').OpenAIReferralEligibility | null
     auto_reset_credit_enabled?: boolean
+    auto_reset_credit_5h_disabled?: boolean
+    auto_reset_credit_7d_disabled?: boolean
     auto_reset_credit_5h_threshold?: number
     auto_reset_credit_7d_threshold?: number
     codex_auto_reset_credit_state?: {
@@ -1603,9 +1611,9 @@ export interface AccountUsageInfo {
   // 状态标记（后端自动推导）
   needs_verify?: boolean    // 需要人工验证（forbidden_type=validation）
   is_banned?: boolean       // 账号被封（forbidden_type=violation）
-  needs_reauth?: boolean    // token 失效需重新授权（401）
+  needs_reauth?: boolean    // 已确认需要重新授权
 
-  // 机器可读错误码：forbidden / unauthenticated / rate_limited / network_error
+  // 机器可读错误码：forbidden / unauthenticated / access_token_expired / rate_limited / network_error
   error_code?: string
 
   error?: string            // usage 获取失败时的错误信息
@@ -1963,6 +1971,7 @@ export interface UsageLogAccountSummary {
 }
 
 export interface AdminUsageLog extends UsageLog {
+  group_price?: { rate: number; source: 'tag' | 'personal' | 'group' | 'image' | 'video'; tag_id?: number; tag_name?: string }
   quality_usage?: {
     input_tokens: number | null
     output_tokens: number | null
@@ -2812,7 +2821,21 @@ export interface TestAllPassProgress {
   blocked: boolean
 }
 
+export interface IntelligenceQuestion {
+  id: string
+  name: string
+  kind: 'number' | 'html'
+  prompt: string
+  answer?: number
+  enabled: boolean
+  max_output_tokens?: number
+}
+export interface IntelligenceWorkflow {
+  revision: string
+  questions: IntelligenceQuestion[]
+}
 export interface IntelligencePolicy {
+  questions?: IntelligenceQuestion[]
   version?: string
   auto_isolate: boolean
   pause_on_any?: boolean

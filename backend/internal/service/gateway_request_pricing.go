@@ -28,6 +28,15 @@ func WithGatewayTokenRequestPricing(ctx context.Context) (context.Context, time.
 	return ctx, pricingAt
 }
 
+// WithInvalidRequestFallbackBilling rebinds a prompt-too-long retry to its
+// explicit billing group while retaining the original request pricing instant.
+func WithInvalidRequestFallbackBilling(ctx context.Context, key *APIKey) context.Context {
+	ctx = context.WithValue(ctx, apiKeyGroupFallbackContextKey{}, nil)
+	ctx = withAccountFallbackGroup(ctx, key.Group, key.Group)
+	ctx = context.WithValue(ctx, gatewayTokenRequestBillingGroupCtxKey{}, key.Group)
+	return WithAPIKeyForUsageContext(ctx, key)
+}
+
 func gatewayTokenRequestPricingAtFromContext(ctx context.Context) (time.Time, bool) {
 	if ctx == nil {
 		return time.Time{}, false
@@ -41,6 +50,17 @@ func gatewayTokenRequestPricingAtFromContext(ctx context.Context) (time.Time, bo
 func GatewayTokenRequestPricingAtFromContext(ctx context.Context) time.Time {
 	pricingAt, _ := gatewayTokenRequestPricingAtFromContext(ctx)
 	return pricingAt
+}
+
+// RequestPricingAtFromContext returns the frozen request pricing timestamp from
+// either the OpenAI gateway or shared gateway request context.
+func RequestPricingAtFromContext(ctx context.Context) time.Time {
+	if ctx != nil {
+		if pricingAt, ok := ctx.Value(openAIPricingAtCtxKey{}).(time.Time); ok && !pricingAt.IsZero() {
+			return pricingAt
+		}
+	}
+	return GatewayTokenRequestPricingAtFromContext(ctx)
 }
 
 func gatewayTokenRequestBillingGroupFromContext(ctx context.Context) *Group {

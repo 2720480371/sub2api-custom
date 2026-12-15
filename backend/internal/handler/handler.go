@@ -7,6 +7,7 @@ import (
 
 // AdminHandlers contains all admin-related HTTP handlers
 type AdminHandlers struct {
+	UserTag                *admin.UserTagHandler
 	GroupProbe             *admin.GroupProbeHandler
 	ChannelQuality         *admin.ChannelQualityHandler
 	Dashboard              *admin.DashboardHandler
@@ -18,7 +19,6 @@ type AdminHandlers struct {
 	Backup                 *admin.BackupHandler
 	OAuth                  *admin.OAuthHandler
 	OpenAIOAuth            *admin.OpenAIOAuthHandler
-	OpenAIReauth           *admin.OpenAIOAuthReauthHandler
 	GeminiOAuth            *admin.GeminiOAuthHandler
 	AntigravityOAuth       *admin.AntigravityOAuthHandler
 	GrokOAuth              *admin.GrokOAuthHandler

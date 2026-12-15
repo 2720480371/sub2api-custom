@@ -28,6 +28,8 @@ vendor/
 
 # Go 编译缓存
 backend/.gocache/
+# Ent schema loader temporary source
+backend/ent/schema/.entc/
 
 # ===================
 # Node.js / Vue 前端
@@ -142,7 +144,6 @@ docs/*
 !docs/channel-quality-experience.md
 !docs/codex-fingerprint.md
 !docs/codex-ticket-mihomo-excel-bps.md
-!docs/excel-bps-authorization-and-diagnostics.md
 !docs/mihomo-ticket-updates-20261104.md
 !docs/bps-mihomo-harvest-update-20261104.md
 !docs/channel-quality-protection.md

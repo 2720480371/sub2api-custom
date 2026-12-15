@@ -1,5 +1,6 @@
 export default {
   common: {
+    imagePreview: '图片预览',
     newFeature: '新功能',
     dismissNewFeature: '关闭新功能提示',
     loading: '加载中...',
@@ -55,6 +56,8 @@ export default {
     close: '关闭',
     toggleMenu: '切换菜单',
     userMenu: '用户菜单',
+    switchToAdminWorkspace: '进入管理控制台',
+    switchToUserWorkspace: '返回用户端',
     pageNotFound: '页面不存在',
     enabled: '已启用',
     disabled: '已禁用',
@@ -166,6 +169,23 @@ export default {
 
   // Navigation
   nav: {
+    collapseSidebar: '收起侧边栏',
+    expandSidebar: '展开侧边栏',
+    adminWorkspace: '管理端',
+    personalWorkspace: '个人工作区',
+    workspaceSection: '工作区',
+    billingSection: '账单',
+    operationsSection: '运行与监控',
+    businessSection: '用户与交易',
+    settingsSection: '设置',
+    adminShortcut: '管理端',
+    dashboardShortcut: '仪表盘',
+    keysShortcut: 'API 密钥',
+    monitorShortcut: '渠道状态',
+    rechargeShortcut: '充值',
+    subscribeShortcut: '订阅',
+    purchaseShortcut: '充值订阅',
+    userShortcut: '用户端',
     dashboard: '仪表盘',
     announcements: '公告',
     apiKeys: 'API 密钥',

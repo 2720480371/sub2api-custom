@@ -39,6 +39,9 @@ func withChatCapabilities(messages []Message, c Config, j Job) []Message {
 	commands := make([]chatCommandCapability, 0, len(items)+1)
 	commands = append(commands, chatCommandCapability{Command: "帮助", Description: "查看完整真实功能清单", Status: chatCommandStatus(c, j, "help")})
 	for _, item := range items {
+		if item.action == "group_pet" && c.groupPolicy(j.GroupID).DisablePet {
+			continue
+		}
 		usage := item.command
 		if item.usage != "" {
 			usage = item.usage
@@ -82,8 +85,12 @@ func chatCommandStatus(c Config, j Job, action string) string {
 			return "本群活动奖励已停用，规则查询不代表可以参与"
 		}
 		return "仍需检查活动开关、账号绑定及个人资格"
-	case "balance", "today_usage", "rewards":
+	case "balance", "today_usage", "usage_records", "rewards":
 		return "需绑定有效账号，仅查询发起人本人"
+	case "recommendations":
+		return "仅列出管理员已启用的推荐，价格与可用性需另行查询"
+	case "tutorial", "error_guide":
+		return "只读指引，按后端的固定说明回复"
 	}
 	return "入口可用，实际请求由后端校验"
 }

@@ -14,7 +14,7 @@ import (
 
 func TestLotteryGuaranteeUsesLifetimeCountAndKeepsHistoricalResults(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, cfg := lotteryFixture(t, 60)
+	s, db, c, uid, cfg := lotteryFixture(t, 6)
 	for i := 1; i <= 2; i++ {
 		reply, err := s.drawLottery(ctx, c, Job{ID: fmt.Sprint(i), GroupID: "group", MemberID: "member"})
 		require.NoError(t, err)
@@ -30,30 +30,30 @@ func TestLotteryGuaranteeUsesLifetimeCountAndKeepsHistoricalResults(t *testing.T
 	require.NoError(t, err)
 	require.Equal(t, int64(1), state.DrawsUntilGuarantee)
 	require.Equal(t, int64(3), state.GuaranteeEvery)
-	reply, err := s.lotteryInfo(ctx, c, Job{MemberID: "member"}, true)
+	report, err := s.lotteryInfo(ctx, c, Job{MemberID: "member"}, true)
 	require.NoError(t, err)
-	require.Contains(t, reply, "每抽 3 次")
-	require.Contains(t, reply, "guaranteed\nUSD 5.00（概率 100.00%）")
-	reply, err = s.lotteryInfo(ctx, c, Job{MemberID: "member"}, false)
+	require.Contains(t, report.text(), "每 3 抽保底")
+	require.Contains(t, report.text(), "guaranteed：USD 5.00（概率 100.00%）")
+	report, err = s.lotteryInfo(ctx, c, Job{MemberID: "member"}, false)
 	require.NoError(t, err)
-	require.Contains(t, reply, "距保底 1 次")
+	require.Contains(t, report.text(), "距保底 1 次")
 
 	// Other website accounts have their own progress, even in the same group.
 	other := user(t, db)
 	bind(t, db, other, "other-member")
-	_, err = db.Exec(`INSERT INTO payment_orders(user_id,amount) VALUES($1,10)`, other)
+	_, err = db.Exec(`INSERT INTO qq_bot_lottery_chance_grants(source_key,user_id,chances) VALUES('other:grant',$1,1)`, other)
 	require.NoError(t, err)
-	reply, err = s.drawLottery(ctx, c, Job{ID: "other", GroupID: "group", MemberID: "other-member"})
+	reply, err := s.drawLottery(ctx, c, Job{ID: "other", GroupID: "group", MemberID: "other-member"})
 	require.NoError(t, err)
-	require.Contains(t, reply, "奖品：win")
+	require.Contains(t, reply, "抽奖结果 · win")
 	require.NotContains(t, reply, "触发保底")
 
 	third := Job{ID: "3", GroupID: "group", MemberID: "member"}
 	original, err := s.drawLottery(ctx, c, third)
 	require.NoError(t, err)
-	require.Contains(t, original, "本次触发保底抽奖")
-	require.Contains(t, original, "奖励额度：USD 5.00")
-	require.Contains(t, original, "剩余抽奖次数：3 次")
+	require.Contains(t, original, "触发保底")
+	require.Contains(t, original, "到账：USD 5.00")
+	require.Contains(t, original, "剩余抽奖：3 次")
 	require.Contains(t, original, "距保底 3 次")
 
 	cfg.GuaranteeEnabled = false
@@ -80,8 +80,8 @@ func TestLotteryGuaranteeUsesLifetimeCountAndKeepsHistoricalResults(t *testing.T
 	bind(t, db, uid, "rebound")
 	reply, err = s.drawLottery(ctx, c, Job{ID: "6", GroupID: "group", MemberID: "rebound"})
 	require.NoError(t, err)
-	require.Contains(t, reply, "本次触发保底抽奖")
-	require.Contains(t, reply, "奖励额度：USD 7.00")
+	require.Contains(t, reply, "触发保底")
+	require.Contains(t, reply, "到账：USD 7.00")
 	state, err = s.LotteryState(ctx, uid)
 	require.NoError(t, err)
 	require.Equal(t, int64(6), state.Used)
@@ -111,7 +111,7 @@ func TestLotteryGuaranteeUsesLifetimeCountAndKeepsHistoricalResults(t *testing.T
 
 func TestLotteryGuaranteeConcurrentDrawsAndMessageReplay(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, cfg := lotteryFixture(t, 60)
+	s, db, c, uid, cfg := lotteryFixture(t, 6)
 	cfg.GuaranteeEnabled, cfg.GuaranteeEvery = true, 3
 	cfg.GuaranteePrizes = []LotteryPrize{{Name: "guaranteed", Amount: 5, ProbabilityBPS: 10000}}
 	require.NoError(t, s.SaveLotteryConfig(ctx, cfg))
@@ -159,7 +159,7 @@ func TestLotteryGuaranteeConcurrentDrawsAndMessageReplay(t *testing.T) {
 
 func TestLotteryGuaranteeRollbackDoesNotConsumeProgress(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, cfg := lotteryFixture(t, 10)
+	s, db, c, uid, cfg := lotteryFixture(t, 1)
 	cfg.GuaranteeEnabled, cfg.GuaranteeEvery = true, 1
 	cfg.GuaranteePrizes = []LotteryPrize{{Name: "guaranteed", Amount: 2.12345678, ProbabilityBPS: 10000}}
 	require.NoError(t, s.SaveLotteryConfig(ctx, cfg))
@@ -183,7 +183,7 @@ func TestLotteryGuaranteeRollbackDoesNotConsumeProgress(t *testing.T) {
 	require.NoError(t, err)
 	reply, err := s.drawLottery(ctx, c, j)
 	require.NoError(t, err)
-	require.Contains(t, reply, "本次触发保底抽奖")
+	require.Contains(t, reply, "触发保底")
 	require.NoError(t, db.QueryRow(`SELECT balance FROM users WHERE id=$1`, uid).Scan(&balance))
 	require.Equal(t, 2.12345678, balance)
 	state, err = s.LotteryState(ctx, uid)

@@ -73,6 +73,7 @@ func UserFromServiceAdmin(u *service.User) *AdminUser {
 		Notes:                u.Notes,
 		LastUsedAt:           u.LastUsedAt,
 		GroupRates:           u.GroupRates,
+		Tags:                 u.Tags,
 		RestrictPublicGroups: u.RestrictPublicGroups,
 	}
 }
@@ -248,7 +249,11 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 	redactedCreds, credsStatus := RedactCredentials(a.Credentials)
 	extra := redactAccountManagedExtra(a.Extra)
 	var ollamaCloudUsage *service.OllamaCloudUsageState
-	if state := service.OllamaCloudUsageStateFromAccount(a); state.Eligible {
+	// platform=ollama_cloud 一律下发 state：不合格账号（反代 base_url、oauth
+	// 类型）也要把 EligibleReason 送到前端用量格做可解释提示。legacy 宿主
+	// 平台（openai/anthropic/国产）无法与普通同平台账号区分，维持仅在
+	// eligible 时下发，避免给正常 CN/OpenAI 账号挂上无意义的 ineligible 状态。
+	if state := service.OllamaCloudUsageStateFromAccount(a); state.Eligible || a.Platform == service.PlatformOllamaCloud {
 		ollamaCloudUsage = state
 	}
 	var openCodeGoUsage *service.OpenCodeGoUsageState
@@ -256,7 +261,6 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 		openCodeGoUsage = state
 	}
 	out := &Account{
-		ExcelBPSCredentialState: service.ExcelBPSCredentialStateFromAccount(a, time.Now()),
 		ID:                      a.ID,
 		Name:                    a.Name,
 		Notes:                   a.Notes,
@@ -432,7 +436,7 @@ func redactAccountManagedExtra(extra map[string]any) map[string]any {
 	redacted := make(map[string]any, len(extra))
 	for key, value := range extra {
 		switch {
-		case key == service.ExcelBPSCredentialStateExtraKey, key == service.OllamaCloudUsageSessionExtraKey,
+		case key == service.OllamaCloudUsageSessionExtraKey,
 			key == service.OllamaCloudUsageAutoRefreshExtraKey,
 			key == service.OllamaCloudUsageSnapshotExtraKey,
 			key == service.OpenCodeGoUsageAutoRefreshExtraKey,
@@ -480,11 +484,10 @@ func AccountListItemFromAccount(a *Account) *AccountListItem {
 	return &AccountListItem{
 		ID: a.ID, Name: a.Name, Notes: a.Notes, Platform: a.Platform, Type: a.Type,
 		Credentials: a.Credentials, CredentialsStatus: a.CredentialsStatus, Extra: a.Extra,
-		OllamaCloudUsage:        a.OllamaCloudUsage,
-		OpenCodeGoUsage:         a.OpenCodeGoUsage,
-		ExcelBPSCredentialState: a.ExcelBPSCredentialState,
-		ProxyIDs:                a.ProxyIDs,
-		ProxyID:                 a.ProxyID, ProxyFallbackOriginID: a.ProxyFallbackOriginID, ProxyFallbackOriginName: a.ProxyFallbackOriginName,
+		OllamaCloudUsage: a.OllamaCloudUsage,
+		OpenCodeGoUsage:  a.OpenCodeGoUsage,
+		ProxyIDs:         a.ProxyIDs,
+		ProxyID:          a.ProxyID, ProxyFallbackOriginID: a.ProxyFallbackOriginID, ProxyFallbackOriginName: a.ProxyFallbackOriginName,
 		Concurrency: a.Concurrency, LoadFactor: a.LoadFactor, Priority: a.Priority, RateMultiplier: a.RateMultiplier,
 		Status: a.Status, ErrorMessage: a.ErrorMessage, LastUsedAt: a.LastUsedAt, ExpiresAt: a.ExpiresAt,
 		AutoPauseOnExpired: a.AutoPauseOnExpired, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
@@ -829,6 +832,7 @@ func UsageLogFromServiceAdmin(l *service.UsageLog) *AdminUsageLog {
 		UpstreamRequestID:       l.UpstreamRequestID,
 		BillingTier:             l.BillingTier,
 		AccountRateMultiplier:   l.AccountRateMultiplier,
+		GroupPrice:              l.GroupPrice,
 		AccountStatsCost:        l.AccountStatsCost,
 		IPAddress:               l.IPAddress,
 		Account:                 AccountSummaryFromService(l.Account),

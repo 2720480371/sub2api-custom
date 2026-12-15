@@ -1,161 +1,99 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import IntelligenceRounds from '../IntelligenceRounds.vue'
 import zh from '@/i18n/locales/zh/channelMonitorV2'
+import common from '@/i18n/locales/zh/common'
 import * as api from '@/api/intelligence'
+
 vi.mock('@/api/intelligence', () => ({
   intelligenceRounds: vi.fn(),
   intelligenceRound: vi.fn(),
-  intelligenceSummary: vi.fn(),
-  intelligenceArtwork: vi.fn(),
 }))
 
-const counts = { pass: 1, suspect: 0, degraded: 0, unknown: 0 }
 const round: api.IntelligenceRound = {
   id: '9',
   started_at: '2026-10-25T12:00:00Z',
   finished_at: '2026-10-25T12:01:00Z',
-  accounts: 1,
-  targets: 1,
-  passed_targets: 1,
-  counts,
-  model_counts: [{ model: 'm1', pass: 1, degraded: 0 }],
-  verdict: 'pass',
+  state: 'pass',
+  types: [{ key: 'candy' }, { key: 'pelican' }],
 }
-const result: api.IntelligenceModel = {
+const newer: api.IntelligenceRound = {
+  ...round,
+  id: '10',
+  started_at: '2026-10-26T12:00:00Z',
+  finished_at: '2026-10-26T12:01:00Z',
+}
+const sample: api.IntelligenceSample = {
   model: 'm1',
   effort: 'high',
   verdict: 'pass',
-  finished_at: round.finished_at,
   checks: [{ key: 'candy', status: 'pass', detail: '21' }],
   artwork_status: 'default',
-  artwork_id: 20,
+  output_html: '<svg><title>First pelican</title></svg>',
 }
-const account = { alias: 'A', targets: 1, passed_targets: 1, verdict: 'pass' as const, models: [result] }
-const detail: api.RoundDetail = { round, accounts: [account], page: 1, page_size: 20, total: 1 }
 const group: api.IntelligenceGroup = { id: 7, name: 'Pro', models: ['m1', 'm2'] }
+const rowSelector = '[data-testid=intelligence-round-row]'
+const sampleSelector = '[data-testid=intelligence-sample]'
+const onIntersect = new Map<Element, () => void>()
+
 function render() {
   return mount(IntelligenceRounds, {
     props: { group },
     attachTo: document.body,
     global: {
-      stubs: { TestResultOutput: true },
-      plugins: [createI18n({ legacy: false, locale: 'zh', missingWarn: false, fallbackWarn: false, messages: { zh } })],
+      plugins: [createI18n({ legacy: false, locale: 'zh', missingWarn: false, fallbackWarn: false, messages: { zh: { ...zh, ...common } } })],
     },
   })
 }
+
+enableAutoUnmount(afterEach)
 beforeEach(() => {
-  vi.clearAllMocks()
-  vi.mocked(api.intelligenceRound).mockResolvedValue(detail)
+  vi.resetAllMocks()
   vi.mocked(api.intelligenceRounds).mockResolvedValue([round])
-  vi.mocked(api.intelligenceArtwork).mockResolvedValue('<svg/>')
-  vi.mocked(api.intelligenceSummary).mockResolvedValue({
-    rounds: 1,
-    accounts: 1,
-    participations: 1,
-    counts,
-    targets: 1,
-    passed_targets: 1,
-    items: [
-      {
-        alias: 'A',
-        counts,
-        participations: 1,
-        models: [{ model: 'm1', effort: 'high', counts, last_tested_at: round.finished_at }],
-      },
-    ],
-    total: 1,
-    page: 1,
-    page_size: 20,
+  vi.mocked(api.intelligenceRound).mockResolvedValue({ samples: [sample] })
+  onIntersect.clear()
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private callback: IntersectionObserverCallback) {}
+    observe(target: Element) {
+      onIntersect.set(target, () => this.callback([{ isIntersecting: true, target }] as IntersectionObserverEntry[], this as unknown as IntersectionObserver))
+    }
+    unobserve(target: Element) { onIntersect.delete(target) }
+    disconnect() {}
   })
-  HTMLDialogElement.prototype.showModal = function () {
-    this.open = true
-  }
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () {
     this.open = false
     this.dispatchEvent(new Event('close'))
   }
 })
 afterEach(() => {
+  vi.unstubAllGlobals()
   document.body.innerHTML = ''
 })
-describe('intelligence history', () => {
-  it.each([false, true])('shows the recorded check set for the selected round (historical: %s)', async historical => {
-    const checks: api.IntelligenceModel['checks'] = [
-      { key: 'candy', status: 'pass', detail: '21' },
-      { key: 'rate_limit', status: 'pass', detail: '0/3' },
-    ]
-    if (historical) checks.unshift(
-      { key: 'fingerprint', status: 'unknown', detail: '' },
-      { key: 'codex_state', status: 'unknown', detail: '' },
-    )
-    vi.mocked(api.intelligenceRound).mockResolvedValue({
-      ...detail, accounts: [{ ...account, models: [{ ...result, checks }] }],
-    })
-    const w = render()
-    await flushPromises()
-    await w.get('.round-cell').trigger('click')
-    await flushPromises()
-    const labels = w.get('[role="dialog"]').findAll('dt').map(item => item.text())
-    expect(labels).toEqual(historical
-      ? ['行为指纹', 'Codex 状态探针', '糖果题', '连续三轮 HTTP 429']
-      : ['糖果题', '连续三轮 HTTP 429'])
-    w.unmount()
-  })
 
+describe('intelligence history', () => {
   it.each([
-    { models: [[1, 3], [1, 3]], color: 'health-score10', label: '全部模型达标' },
-    { models: [[1, 3], [0, 4]], color: 'health-score6', label: '部分模型达标' },
-    { models: [[0, 4], [4, 0]], color: 'health-score6', label: '部分模型达标' },
-    { models: [[0, 4], [0, 4]], color: 'health-critical', label: '全部模型未达标' },
-    { models: [[1, 0], [0, 0]], color: 'health-unknown', label: '暂无法判定' },
-    { models: [[0, 0], [0, 0]], color: 'health-unknown', label: '暂无法判定' },
-    { models: [[0, 0], [1, 3], [0, 4]], color: 'health-score6', label: '部分模型达标' },
-    { models: [[1, 0]], color: 'health-score10', label: '全部模型达标' },
-    { models: [[2, 2]], color: 'health-score10', label: '全部模型达标' },
-    { models: [[0, 4]], color: 'health-critical', label: '全部模型未达标' },
-  ] as const)('checks for at least one passing account per model ($models)', async ({ models, color, label }) => {
-    const model_counts = models.map(([pass, degraded], i) => ({ model: 'm' + (i + 1), pass, degraded }))
-    vi.mocked(api.intelligenceRounds).mockResolvedValue([{
-      ...round, model_counts,
-    }])
-    const w = render()
+    ['pass', 'health-score10', '全部模型达标'],
+    ['partial', 'health-score6', '部分模型达标'],
+    ['degraded', 'health-critical', '全部模型未达标'],
+    ['unknown', 'health-unknown', '暂无法判定'],
+  ] as const)('announces the %s round state without an account breakdown', async (state, color, label) => {
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([{ ...round, state }])
+    const wrapper = render()
     await flushPromises()
-    const cell = w.get('.round-cell')
+    const cell = wrapper.get('.round-cell')
     expect(cell.get('.monitor-status-mark').classes()).toContain(color)
     expect(cell.attributes('aria-label')).toContain(label)
-    await cell.trigger('focus')
-    const details = w.get('[role="dialog"]')
-    for (const m of model_counts) {
-      const total = m.pass + m.degraded
-      expect(details.text()).toContain(m.model + ' · ' + (total ? `已判定账号中 ${m.pass}/${total} 正常` : '暂无已判定账号'))
-    }
-    w.unmount()
-  })
-
-  it('keeps inconclusive accounts visible alongside the model denominator', async () => {
-    vi.mocked(api.intelligenceRounds).mockResolvedValue([{
-      ...round, accounts: 4, targets: 4, verdict: 'suspect',
-      counts: { pass: 1, suspect: 1, degraded: 0, unknown: 2 },
-    }])
-    const w = render()
-    await flushPromises()
-    const cell = w.get('.round-cell')
-    const breakdown = '1/4 个账号通过 · 1/4 个账号疑似降智 · 2/4 个账号未能判定'
-    expect(cell.attributes('aria-label')).toContain(breakdown)
-    await cell.trigger('focus')
-    expect(w.get('[role="dialog"]').text()).toContain(breakdown)
-    expect(w.get('[role="dialog"]').text()).toContain('m1 · 已判定账号中 1/1 正常')
-    w.unmount()
+    expect(cell.attributes('aria-label')).not.toContain('账号')
   })
 
   it.each([0, 1, 20, 24])('renders twenty slots with the latest real rounds on the right (%i received)', async (count) => {
-    const rows = Array.from({ length: count }, (_, i) => ({ ...round, id: String(i + 1), verdict: 'unknown' as const }))
+    const rows = Array.from({ length: count }, (_, i) => ({ ...round, id: String(i + 1) }))
     vi.mocked(api.intelligenceRounds).mockResolvedValue(rows)
-    const w = render()
+    const wrapper = render()
     await flushPromises()
-    const strip = w.get('.monitor-status-strip')
+    const strip = wrapper.get('.monitor-status-strip')
     expect(strip.element.children).toHaveLength(20)
     expect(strip.findAll(':scope > span[aria-hidden="true"]')).toHaveLength(Math.max(20 - count, 0))
     const buttons = strip.findAll('button')
@@ -164,65 +102,207 @@ describe('intelligence history', () => {
       expect(strip.element.lastElementChild).toBe(buttons[buttons.length - 1].element)
       await buttons[0].trigger('click')
       await flushPromises()
-      expect(api.intelligenceRound).toHaveBeenCalledWith(7, rows.slice(-20)[0].id, undefined, 1, expect.any(AbortSignal))
+      expect(api.intelligenceRound).toHaveBeenCalledTimes(1)
+      expect(api.intelligenceRound).toHaveBeenCalledWith(7, rows.slice(-20)[0].id, undefined, expect.any(AbortSignal))
     }
-    w.unmount()
   })
 
-  it('loads the selected artwork on demand and restores the same expanded detail and focus', async () => {
-    const w = render()
+  it('shows newest-first rows with their own times and only loads artwork as rows enter view', async () => {
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([round, newer])
+    const wrapper = render()
     await flushPromises()
-    expect(api.intelligenceArtwork).not.toHaveBeenCalled()
-    expect(w.find('dialog').exists()).toBe(false)
-    await w.get('.round-cell').trigger('click')
+    expect(wrapper.find('dialog').exists()).toBe(false)
+    expect(api.intelligenceRound).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid=intelligence-details]').trigger('click')
     await flushPromises()
-    expect(w.text()).toContain('糖果题')
-    const row = w.get('details').element as HTMLDetailsElement
-    row.open = true
-    const button = w.get('button[aria-haspopup=dialog].underline')
-    await button.trigger('click')
+    const dialog = wrapper.get('dialog')
+    expect(dialog.attributes('open')).toBeDefined()
+    expect(dialog.get('header h3').text()).toBe(dialog.attributes('aria-label'))
+    expect(dialog.get('header button').attributes('aria-label')).toBe('关闭')
+    const rows = dialog.findAll(rowSelector)
+    expect(rows.map(row => row.get('time').attributes('datetime'))).toEqual([newer.started_at, round.started_at])
+    for (const row of rows) expect(row.get('time').text()).toBeTruthy()
+    expect(dialog.find('select').exists()).toBe(false)
+    expect(dialog.text()).not.toContain('账号')
+    expect(api.intelligenceRound).toHaveBeenCalledTimes(1)
+    expect(api.intelligenceRound).toHaveBeenCalledWith(7, newer.id, undefined, expect.any(AbortSignal))
+    expect(rows[1].find('iframe').exists()).toBe(false)
+    onIntersect.get(rows[1].element)!()
     await flushPromises()
-    expect(api.intelligenceArtwork).toHaveBeenCalledWith(7, 20, expect.any(AbortSignal))
-    expect(w.get('dialog').text()).toContain('默认通过')
-    await w.get('dialog button').trigger('click')
-    await flushPromises()
-    expect(w.find('dialog').exists()).toBe(false)
-    expect(w.get('details').element).toBe(row)
-    expect(row.open).toBe(true)
-    expect(document.activeElement).toBe(button.element)
-    w.unmount()
+    expect(api.intelligenceRound).toHaveBeenCalledTimes(2)
+    expect(api.intelligenceRound).toHaveBeenLastCalledWith(7, round.id, undefined, expect.any(AbortSignal))
+    expect(rows[1].get('iframe').attributes('srcdoc')).toContain('First pelican')
   })
-  it('recomputes the last twenty completed rounds for the selected model, ignoring stale responses', async () => {
-    const w = render()
+
+  it('opens the round that was clicked in the history strip and cancels its request when closed', async () => {
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([round, newer])
+    let finish!: (value: { samples: api.IntelligenceSample[] }) => void
+    vi.mocked(api.intelligenceRound).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('.round-cell').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll(rowSelector).map(row => row.attributes('data-round-id'))).toEqual([round.id])
+    expect(api.intelligenceRound).toHaveBeenCalledTimes(1)
+    const signal = vi.mocked(api.intelligenceRound).mock.calls[0][3]
+    await wrapper.get('dialog button').trigger('click')
+    await flushPromises()
+    expect(signal?.aborted).toBe(true)
+    finish({ samples: [sample] })
+    await flushPromises()
+    expect(wrapper.find('dialog').exists()).toBe(false)
+  })
+
+  it('previews both pelicans for the same test in adjacent columns with their model labels', async () => {
+    vi.mocked(api.intelligenceRound).mockResolvedValue({ samples: [sample, {
+      ...sample, model: 'm2', output_html: '<svg><title>Second pelican</title></svg>',
+    }] })
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('.round-cell').trigger('click')
+    await flushPromises()
+    const grid = wrapper.get('[data-testid=intelligence-artworks]')
+    expect(grid.classes()).toContain('sm:grid-cols-2')
+    const cards = grid.findAll(sampleSelector)
+    expect(cards).toHaveLength(2)
+    for (const [index, title] of ['First pelican', 'Second pelican'].entries()) {
+      expect(cards[index].text()).toContain(group.models[index])
+      const frame = cards[index].get('iframe')
+      expect(frame.attributes('sandbox')).toBe('allow-scripts')
+      expect(frame.attributes('srcdoc')).toContain(title)
+    }
+    expect(wrapper.findAll(rowSelector)).toHaveLength(1)
+  })
+
+  it('keeps the test time when a completed round has no passing artwork', async () => {
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([{ ...round, state: 'degraded', types: [] }])
+    vi.mocked(api.intelligenceRound).mockResolvedValue({ samples: [] })
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('.round-cell').trigger('click')
+    await flushPromises()
+    const row = wrapper.get(rowSelector)
+    expect(row.get('time').attributes('datetime')).toBe(round.started_at)
+    expect(row.text()).toContain('本轮暂无通过的检测样本')
+    expect(row.find(sampleSelector).exists()).toBe(false)
+    expect(row.find('iframe').exists()).toBe(false)
+  })
+
+  it.each([false, true])('preserves the recorded checks for a passing artwork (historical: %s)', async historical => {
+    const checks: api.IntelligenceSample['checks'] = [
+      { key: 'candy', status: 'pass', detail: '21' },
+      { key: 'rate_limit', status: 'pass', detail: '0/3' },
+    ]
+    if (historical) checks.unshift(
+      { key: 'fingerprint', status: 'pass', detail: '' },
+      { key: 'codex_state', status: 'pass', detail: '' },
+    )
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([{ ...round, types: [...checks, { key: 'pelican' }] }])
+    vi.mocked(api.intelligenceRound).mockResolvedValue({
+      samples: [{ ...sample, checks }],
+    })
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('.round-cell').trigger('click')
+    await flushPromises()
+    const dialog = wrapper.get('dialog')
+    expect(dialog.findAll(sampleSelector)).toHaveLength(1)
+    expect(dialog.get('iframe').attributes('srcdoc')).toContain('First pelican')
+    const tabs = dialog.findAll('[role="tab"]')
+    expect(tabs.map(tab => tab.text())).toEqual(historical
+      ? ['鹈鹕', '行为指纹', 'Codex 状态探针', '糖果题', '连续三轮 HTTP 429']
+      : ['鹈鹕', '糖果题', '连续三轮 HTTP 429'])
+    expect(tabs[0].attributes('aria-selected')).toBe('true')
+    await tabs[tabs.length - 2].trigger('click')
+    expect(dialog.get('[role="tabpanel"]').text()).toContain('21')
+    expect(dialog.find('iframe').exists()).toBe(false)
+    expect(dialog.get('[role="tabpanel"]').text()).not.toContain('0/3')
+    await tabs[tabs.length - 2].trigger('keydown', { key: 'End' })
+    expect(dialog.get('[role="tabpanel"]').text()).toContain('0/3')
+    expect(tabs.at(-1)?.attributes('aria-selected')).toBe('true')
+    expect(api.intelligenceRound).toHaveBeenCalledTimes(1)
+  })
+
+  it('lists types from the full history immediately and shows only the matching round and artwork', async () => {
+    const sketch = { key: 'q-sketch', name: '桥梁绘图' }
+    const older = { ...round, types: [sketch, { key: 'pelican', name: '鹈鹕' }] }
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([older, newer])
+    vi.mocked(api.intelligenceRound).mockImplementation(async (_group, id) => ({ samples: [id === older.id ? {
+      ...sample,
+      artworks: [
+        { ...sketch, html: '<svg><title>Bridge sketch</title></svg>' },
+        { key: 'pelican', name: '鹈鹕', html: '<svg><title>Older pelican</title></svg>' },
+      ],
+    } : sample] }))
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('[data-testid=intelligence-details]').trigger('click')
+    await flushPromises()
+    const tabs = wrapper.findAll('[role="tab"]')
+    expect(tabs.map(tab => tab.text())).toEqual(['鹈鹕', '糖果题', sketch.name])
+    expect(api.intelligenceRound).toHaveBeenCalledTimes(1)
+    await tabs[2].trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll(rowSelector).map(row => row.attributes('data-round-id'))).toEqual([older.id])
+    const frames = wrapper.findAll('iframe')
+    expect(frames).toHaveLength(1)
+    expect(frames[0].attributes('srcdoc')).toContain('Bridge sketch')
+    await wrapper.get('dialog button').trigger('click')
+    await wrapper.findAll('.round-cell')[1].trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[role="tab"]').map(tab => tab.text())).toEqual(['鹈鹕', '糖果题'])
+    expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toBe('鹈鹕')
+  })
+
+  it('defaults to the first recorded question when the round only tested numeric questions', async () => {
+    const check = { key: 'q-count', name: '计数', status: 'pass' as const, detail: '答案为 18' }
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([{ ...round, types: [check] }])
+    vi.mocked(api.intelligenceRound).mockResolvedValue({ samples: [{
+      ...sample, output_html: '', artwork_status: 'not_selected', checks: [check],
+    }] })
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('.round-cell').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[role="tab"]').map(tab => tab.text())).toEqual(['计数'])
+    expect(wrapper.get('[role="tabpanel"]').text()).toContain(check.detail)
+    expect(wrapper.find('iframe').exists()).toBe(false)
+  })
+
+  it('discards the previous model filter response when it arrives after a newer one', async () => {
+    const wrapper = render()
     await flushPromises()
     let resolve!: (rows: api.IntelligenceRound[]) => void
     vi.mocked(api.intelligenceRounds)
-      .mockImplementationOnce(
-        () =>
-          new Promise((done) => {
-            resolve = done
-          }),
-      )
+      .mockImplementationOnce(() => new Promise(done => { resolve = done }))
       .mockResolvedValueOnce([])
-    await w.setProps({ model: 'm1' })
-    await w.setProps({ model: 'm2' })
+    await wrapper.setProps({ model: 'm1' })
+    await wrapper.setProps({ model: 'm2' })
     await flushPromises()
     resolve([round])
     await flushPromises()
-    expect(w.find('.round-cell').exists()).toBe(false)
-    expect(w.text()).toContain('暂无已完成')
+    expect(wrapper.find('.round-cell').exists()).toBe(false)
+    expect(wrapper.text()).toContain('暂无已完成')
     expect(api.intelligenceRounds).toHaveBeenLastCalledWith(7, 'm2', expect.any(AbortSignal))
-    w.unmount()
   })
-  it('keeps account-round counts and per-model summaries distinct from the unique account count', async () => {
-    const w = render()
+
+  it('refreshes the open row and ignores artwork from a superseded request', async () => {
+    let finish!: (value: { samples: api.IntelligenceSample[] }) => void
+    vi.mocked(api.intelligenceRound).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const wrapper = render()
+    await wrapper.setProps({ model: 'm1' })
     await flushPromises()
-    await w.get('button[aria-haspopup=dialog]').trigger('click')
+    await wrapper.get('.round-cell').trigger('click')
     await flushPromises()
-    expect(w.text()).toContain('1 个去重账号')
-    expect(w.text()).toContain('1 个账号轮次')
-    expect(w.get('summary').text()).toContain('1/1 轮全项通过')
-    expect(api.intelligenceArtwork).not.toHaveBeenCalled()
-    w.unmount()
+    const firstSignal = vi.mocked(api.intelligenceRound).mock.calls[0][3]
+    await wrapper.setProps({ refreshKey: 1 })
+    await flushPromises()
+    expect(firstSignal?.aborted).toBe(true)
+    expect(api.intelligenceRound).toHaveBeenLastCalledWith(7, round.id, 'm1', expect.any(AbortSignal))
+    finish({ samples: [{ ...sample, output_html: '<svg><title>Stale pelican</title></svg>' }] })
+    await flushPromises()
+    const preview = wrapper.get('dialog iframe').attributes('srcdoc')
+    expect(preview).toContain('First pelican')
+    expect(preview).not.toContain('Stale pelican')
   })
 })

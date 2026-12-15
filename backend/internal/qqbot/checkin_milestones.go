@@ -15,13 +15,14 @@ const maxCheckinMilestones = 32
 // Milestone identities share the original account-scoped growth entitlement
 // keys, so moving an existing sign-in task cannot issue its reward twice.
 type CheckinMilestone struct {
-	ID      string       `json:"id"`
-	Name    string       `json:"name"`
-	Kind    string       `json:"kind"`
-	Days    int          `json:"days"`
-	Reward  GrowthReward `json:"reward"`
-	Enabled bool         `json:"enabled"`
-	Repeat  bool         `json:"repeat,omitempty"`
+	ProgressFrom *time.Time   `json:"progress_from,omitempty"`
+	ID           string       `json:"id"`
+	Name         string       `json:"name"`
+	Kind         string       `json:"kind"`
+	Days         int          `json:"days"`
+	Reward       GrowthReward `json:"reward"`
+	Enabled      bool         `json:"enabled"`
+	Repeat       bool         `json:"repeat,omitempty"`
 }
 
 func (m CheckinMilestone) reward() GrowthReward { return m.Reward }
@@ -35,7 +36,7 @@ func (m CheckinMilestone) kind() string {
 
 func (m CheckinMilestone) task() GrowthTask {
 	reward := m.Reward
-	return GrowthTask{ID: m.ID, Name: m.Name, Kind: m.kind(), Target: float64(m.Days), Reward: &reward, Enabled: m.Enabled}
+	return GrowthTask{ProgressFrom: m.ProgressFrom, ID: m.ID, Name: m.Name, Kind: m.kind(), Target: float64(m.Days), Reward: &reward, Enabled: m.Enabled}
 }
 
 // Normalize at the configuration boundary, without mutating stored settings on
@@ -59,7 +60,7 @@ func normalizeCheckinMilestones(c CheckinConfig) CheckinConfig {
 				continue
 			}
 			if !seen[task.ID] {
-				milestones = append(milestones, CheckinMilestone{ID: task.ID, Name: task.Name, Kind: task.Kind, Days: int(task.Target), Reward: task.reward(), Enabled: task.Enabled, Repeat: repeat})
+				milestones = append(milestones, CheckinMilestone{ProgressFrom: task.ProgressFrom, ID: task.ID, Name: task.Name, Kind: task.Kind, Days: int(task.Target), Reward: task.reward(), Enabled: task.Enabled, Repeat: repeat})
 				seen[task.ID] = true
 			}
 		}
@@ -139,7 +140,13 @@ func settleCheckinMilestones(ctx context.Context, tx *sql.Tx, c Config, j Job, u
 	if !cfg.Enabled || len(cfg.Milestones) == 0 {
 		return "", 0, false, nil
 	}
-	total, streak, err := checkinProgress(ctx, tx, uid, at)
+	var tasks []GrowthTask
+	for _, m := range cfg.Milestones {
+		if m.Enabled && m.Reward.enabled() {
+			tasks = append(tasks, m.task())
+		}
+	}
+	progress, err := loadGrowthProgress(ctx, tx, uid, c.AppID, tasks, at, true)
 	if err != nil {
 		return "", 0, false, err
 	}
@@ -150,20 +157,21 @@ func settleCheckinMilestones(ctx context.Context, tx *sql.Tx, c Config, j Job, u
 			continue
 		}
 		if milestone.Repeat {
-			detail, n, balanceChanged, e := settlePeriodicGrowth(ctx, tx, c, j, uid, []GrowthTask{milestone.task()}, growthProgress{total: total, streak: streak}, at)
+			detail, n, balanceChanged, e := settlePeriodicGrowth(ctx, tx, c, j, uid, []GrowthTask{milestone.task()}, progress, at)
 			if e != nil {
 				return "", 0, false, e
 			}
 			if n > 0 {
-				fmt.Fprintf(&text, "\n\n累计签到循环奖励：%s", strings.TrimPrefix(detail, "**周期性成长任务**"))
+				fmt.Fprintf(&text, "\n\n累计签到循环奖励：\n\n**%s**\n%s · %s", detail[0].Name, detail[0].Detail, detail[0].Value)
 			}
 			grants += n
 			changed = changed || balanceChanged
 			continue
 		}
-		current := total
+		p := progress[growthProgressKey(milestone.task())]
+		current := p.total
 		if milestone.kind() == "checkin_streak" {
-			current = streak
+			current = p.streak
 		}
 		if current < milestone.Days {
 			continue
@@ -179,7 +187,7 @@ func settleCheckinMilestones(ctx context.Context, tx *sql.Tx, c Config, j Job, u
 		if granted {
 			grants++
 			changed = changed || milestone.Reward.Type == "balance"
-			fmt.Fprintf(&text, "\n\n🎁 %s：%s\n%s", replyPlainLabel(milestone.Name), milestone.Reward.description(), milestone.Reward.deliveryNote())
+			fmt.Fprintf(&text, "\n🎁 %s：%s（%s）", replyPlainLabel(milestone.Name), milestone.Reward.description(), milestone.Reward.deliveryNote())
 		}
 	}
 	return text.String(), grants, changed, nil

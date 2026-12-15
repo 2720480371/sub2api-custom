@@ -57,6 +57,12 @@ func RegisterAdminRoutes(
 			bot.GET("/activity-preview", h.QQBot.PreviewActivities)
 			bot.DELETE("/groups", h.QQBot.DeleteDiscoveredGroup)
 			bot.GET("/groups/:group_id/info", h.QQBot.GroupInfo)
+			bot.GET("/groups/:group_id/pet", h.QQBot.GroupPet)
+			bot.POST("/groups/:group_id/pet/preview", h.QQBot.GroupPet)
+			bot.PUT("/groups/:group_id/pet/portrait", h.QQBot.GroupPet)
+			bot.PUT("/groups/:group_id/pet/tuanzi", h.QQBot.GroupPet)
+			bot.PUT("/groups/:group_id/pet", h.QQBot.GroupPet)
+			bot.DELETE("/groups/:group_id/pet/cues/:cue", h.QQBot.GroupPet)
 			bot.GET("/records/:kind", h.QQBot.ListActivityRecords)
 			bot.GET("/checkin", h.QQBot.GetCheckinConfig)
 			bot.PUT("/checkin", h.QQBot.SaveCheckinConfig)
@@ -69,6 +75,8 @@ func RegisterAdminRoutes(
 			bot.PUT("/transfer", h.QQBot.SaveTransferConfig)
 			bot.GET("/lottery", h.QQBot.GetLotteryConfig)
 			bot.PUT("/lottery", h.QQBot.SaveLotteryConfig)
+			bot.GET("/recommendations", h.QQBot.GetRecommendationConfig)
+			bot.PUT("/recommendations", h.QQBot.SaveRecommendationConfig)
 			bot.GET("/lottery/draws", h.QQBot.ListLotteryDraws)
 			bot.GET("/lottery/users/:user_id", h.QQBot.LotteryState)
 			bot.GET("/reward-codes", h.QQBot.ListRewardCodes)
@@ -220,6 +228,7 @@ func registerContentModerationRoutes(admin *gin.RouterGroup, h *handler.Handlers
 	{
 		risk.GET("/config", h.Admin.ContentModeration.GetConfig)
 		risk.PUT("/config", h.Admin.ContentModeration.UpdateConfig)
+		risk.GET("/accounts/search", h.Admin.ContentModeration.SearchAccounts)
 		risk.POST("/api-keys/test", h.Admin.ContentModeration.TestAPIKeys)
 		risk.POST("/api-keys/allocate-ipv6", h.Admin.ContentModeration.AllocateAPIKeyIPv6)
 		risk.GET("/status", h.Admin.ContentModeration.GetStatus)
@@ -348,6 +357,14 @@ func registerDashboardRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 }
 
 func registerUserManagementRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
+	tags := admin.Group("/user-tags")
+	tags.GET("", h.Admin.UserTag.List)
+	tags.POST("", h.Admin.UserTag.Save)
+	tags.PUT("/:id", h.Admin.UserTag.Save)
+	tags.DELETE("/:id", h.Admin.UserTag.Delete)
+	tags.POST("/:id/members", h.Admin.UserTag.Members)
+	tags.PUT("/:id/groups/:group", h.Admin.UserTag.Rate)
+	tags.DELETE("/:id/groups/:group", h.Admin.UserTag.Rate)
 	users := admin.Group("/users")
 	{
 		users.GET("", h.Admin.User.List)
@@ -423,11 +440,6 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAu
 		accounts.PUT("/ollama-cloud-usage/settings", h.Admin.Account.UpdateOllamaCloudUsageSettings)
 		accounts.GET("/opencode-go-usage/settings", h.Admin.Account.GetOpenCodeGoUsageSettings)
 		accounts.PUT("/opencode-go-usage/settings", h.Admin.Account.UpdateOpenCodeGoUsageSettings)
-		if h.Admin.OpenAIReauth != nil {
-			accounts.GET("/:id/openai-reauth", h.Admin.OpenAIReauth.GetStatus)
-			accounts.POST("/:id/openai-reauth", h.Admin.OpenAIReauth.CreateTask)
-			accounts.PUT("/:id/openai-reauth/config", h.Admin.OpenAIReauth.SaveConfig)
-		}
 		accounts.GET("/astra-gateway/status", h.Admin.Account.AstraGatewayStatus)
 		accounts.GET("/astra-gateway/history", h.Admin.Account.AstraGatewayHistory)
 		accounts.POST("/astra-gateway/test", h.Admin.Account.AstraGatewayTest)
@@ -530,11 +542,6 @@ func registerAnnouncementRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 func registerOpenAIOAuthRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	openai := admin.Group("/openai")
 	{
-		if h.Admin.OpenAIReauth != nil {
-			openai.GET("/credential-encryption", h.Admin.OpenAIReauth.CredentialEncryption)
-			openai.POST("/credential-encryption", h.Admin.OpenAIReauth.InitializeCredentialEncryption)
-			openai.GET("/reauth-runtime", h.Admin.OpenAIReauth.WorkerStatus)
-		}
 		openai.POST("/generate-auth-url", h.Admin.OpenAIOAuth.GenerateAuthURL)
 		openai.POST("/exchange-code", h.Admin.OpenAIOAuth.ExchangeCode)
 		openai.POST("/refresh-token", h.Admin.OpenAIOAuth.RefreshToken)
@@ -858,6 +865,8 @@ func registerScheduledTestRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	admin.POST("/test-plans/:id/run", h.Admin.ScheduledTest.RunNow)
 	admin.DELETE("/test-results/:id", h.Admin.ScheduledTest.DeleteResult)
 	admin.POST("/test-results/:id/retry", h.Admin.ScheduledTest.RetryResult)
+	admin.GET("/intelligence/workflow", h.Admin.ScheduledTest.GetIntelligenceWorkflow)
+	admin.PUT("/intelligence/workflow", h.Admin.ScheduledTest.SetIntelligenceWorkflow)
 	admin.POST("/intelligence/scope", h.Admin.Group.IntelligenceScope)
 	admin.POST("/test-plans/:id/intelligence-release", h.Admin.ScheduledTest.ReleaseIntelligenceHold)
 	admin.GET("/test-plans/:id/intelligence", h.Admin.ScheduledTest.IntelligenceOverview)

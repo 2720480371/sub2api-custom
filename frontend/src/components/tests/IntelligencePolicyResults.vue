@@ -56,7 +56,10 @@
                 <span :class="['badge', verdictClass[r.verdict]]">{{ verdict(r.verdict) }}</span>
                 <IntelligenceCheckDetails
                   :checks="r.evidence?.checks"
+                  :responses="r.evidence?.responses"
                   :http-status="r.evidence?.candy_http_status"
+                  :candy-response-text="r.evidence?.candy_response_text"
+                  :candy-error-message="r.evidence?.candy_error_message"
                   :artwork-veto="r.reviewed === 'fail'"
                   :artwork-missing="r.artwork === 'missing'"
                   :review-reason="r.review_reason"
@@ -122,7 +125,13 @@
           {{ tr('reviewNote') }} · {{ selected.review_reason }}
         </p>
         <p v-if="artLoading" role="status">{{ t('common.loading') }}</p>
-        <TestResultOutput v-else-if="preview" :result="preview" :max-preview-height="460" />
+        <label v-if="(selected.evidence?.artwork_names?.length || 0) > 1" class="input-label block">
+          {{ tr('artwork') }}
+          <select v-model.number="artIndex" class="input mt-1 w-full">
+            <option v-for="(name, i) in selected.evidence?.artwork_names" :key="i" :value="i">{{ name }}</option>
+          </select>
+        </label>
+        <TestResultOutput v-if="preview" :result="preview" :max-preview-height="460" />
         <p v-if="artError" role="alert" class="text-red-600">
           {{ artError }} <button type="button" class="underline" @click="artRefresh++">{{ t('common.retry') }}</button>
         </p>
@@ -258,6 +267,7 @@ function onVisibility() {
   else void load()
 }
 document.addEventListener('visibilitychange', onVisibility)
+const artIndex = ref(0)
 const selectedId = ref<number>(),
   selected = computed(() => data.value?.results.find((r) => r.result_id === selectedId.value))
 const reason = ref(''),
@@ -273,6 +283,7 @@ const preview = computed<TestResult | undefined>(() =>
     : undefined,
 )
 function open(r: IntelligenceObservation) {
+  artIndex.value = 0
   selectedId.value = r.result_id
   reason.value = ''
   reviewError.value = ''
@@ -280,7 +291,7 @@ function open(r: IntelligenceObservation) {
 function close() {
   if (!saving.value) selectedId.value = undefined
 }
-watch([selectedId, artRefresh], async ([id], _, cleanup) => {
+watch([selectedId, artRefresh, artIndex], async ([id], _, cleanup) => {
   const request = new AbortController()
   cleanup(() => request.abort())
   html.value = ''
@@ -288,7 +299,7 @@ watch([selectedId, artRefresh], async ([id], _, cleanup) => {
   artLoading.value = !!id
   if (!id) return
   try {
-    const content = await policyArtwork(id, request.signal)
+    const content = selected.value?.evidence?.artwork_names?.length ? await policyArtwork(id, request.signal, artIndex.value) : await policyArtwork(id, request.signal)
     if (!request.signal.aborted) {
       html.value = content
       if (!content) artError.value = tr('artError')

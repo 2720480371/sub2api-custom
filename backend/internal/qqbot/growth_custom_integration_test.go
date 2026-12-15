@@ -15,12 +15,12 @@ func TestGrowthCustomTargetsAndRetainedClaims(t *testing.T) {
 	db := testDB(t)
 	s := savedBot(t, db)
 	uid, other := user(t, db), user(t, db)
-	bind(t, db, uid, "member")
 	insightsUsageTable(t, db)
 	c, err := s.Config(ctx)
 	require.NoError(t, err)
 	j := Job{GroupID: "group", MemberID: "member"}
 	require.NoError(t, s.SaveCheckinConfig(ctx, CheckinConfig{Growth: GrowthConfig{BindingChances: 2}}))
+	bind(t, db, uid, "member")
 	text, err := s.growthTasks(ctx, c, j)
 	require.NoError(t, err)
 	require.Contains(t, text, "2 次")
@@ -37,7 +37,7 @@ func TestGrowthCustomTargetsAndRetainedClaims(t *testing.T) {
 		GrowthTask{ID: "disabled", Name: "Disabled task", Kind: "binding", Target: 1, Chances: 100},
 	)
 	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
-	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,created_at) VALUES($1,'test',NOW()),($1,'test',NOW()),($1,'future',NOW()+INTERVAL '1 day'),($2,'other',NOW())`, uid, other)
+	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'test',0.01,NOW()),($1,'test',0.01,NOW()),($1,'future',0.01,NOW()+INTERVAL '1 day'),($2,'other',0.01,NOW())`, uid, other)
 	require.NoError(t, err)
 	for i := 1; i <= 2; i++ {
 		seedCheckin(t, db, uid, time.Now().AddDate(0, 0, -i))
@@ -54,7 +54,7 @@ func TestGrowthCustomTargetsAndRetainedClaims(t *testing.T) {
 	require.Contains(t, text, "USD 20.00/25.00")
 	require.Contains(t, text, "已发放")
 	require.Contains(t, text, "未开启")
-	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,created_at) VALUES($1,'test',NOW())`, uid)
+	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'test',0.01,NOW())`, uid)
 	require.NoError(t, err)
 	_, err = db.Exec(`INSERT INTO redeem_codes(code,type,value,status,used_by,used_at) VALUES('extra','balance',5,'used',$1,NOW())`, uid)
 	require.NoError(t, err)
@@ -63,7 +63,7 @@ func TestGrowthCustomTargetsAndRetainedClaims(t *testing.T) {
 	require.Contains(t, text, "已自动发放")
 	var granted int
 	require.NoError(t, db.QueryRow(`SELECT SUM(chances) FROM qq_bot_lottery_chance_grants WHERE user_id=$1`, uid).Scan(&granted))
-	require.Equal(t, 20, granted)
+	require.Equal(t, 11, granted, "the two sign-ins before milestone creation cannot qualify")
 	// Reordering and editing a task preserve its original grant key.
 	claimed := cfg.Growth.Tasks[2] // api_3; sign-in tasks are now separate milestones.
 	claimed.Name, claimed.Target, claimed.Chances = "Edited milestone", 1, 1000
@@ -98,5 +98,5 @@ func TestGrowthCustomStreakInterval(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, text, "连签 3 天")
 	require.Contains(t, text, "连签奖励：2 次")
-	require.Contains(t, text, "距下次奖励 3 天")
+	require.Contains(t, text, "连签奖励还需 3 天")
 }

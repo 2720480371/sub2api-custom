@@ -540,6 +540,8 @@ type qqRequestError struct {
 	Code       int
 }
 
+var errGroupImageUpload = errors.New("QQ 群图片上传失败")
+
 func (e *qqRequestError) Error() string {
 	return fmt.Sprintf("QQ HTTP %d / code %d", e.StatusCode, e.Code)
 }
@@ -619,16 +621,16 @@ func (s *Service) sendFormattedWithKeyboard(ctx context.Context, c Config, j Job
 		body["message_reference"] = map[string]string{"message_id": j.ReplyReference}
 	}
 	deliveredText := limitText(text, 1800)
-	if len(img) > 0 {
+	if len(img) > 0 && keyboard == nil {
 		data, err := s.qqRequest(ctx, c, base+"/files", map[string]any{"file_type": 1, "file_name": generatedImageFileName(img), "file_data": base64.StdEncoding.EncodeToString(img), "srv_send_msg": false})
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %w", errGroupImageUpload, err)
 		}
 		var v struct {
 			FileInfo string `json:"file_info"`
 		}
 		if json.Unmarshal(data, &v) != nil || v.FileInfo == "" {
-			return errors.New("QQ 图片上传未返回文件信息")
+			return fmt.Errorf("%w：未返回文件信息", errGroupImageUpload)
 		}
 		body["msg_type"] = 7
 		body["media"] = map[string]string{"file_info": v.FileInfo}
@@ -639,6 +641,17 @@ func (s *Service) sendFormattedWithKeyboard(ctx context.Context, c Config, j Job
 		if (j.EventType == groupMessageCreate || j.EventType == interactionCreate) && j.MemberID != "" && !j.SuppressMention {
 			prefix = `<qqbot-at-user id="` + html.EscapeString(j.MemberID) + `" />` + "\n"
 			text = strings.TrimLeft(text, "\n")
+		}
+		if len(img) > 0 {
+			size, _, err := image.DecodeConfig(bytes.NewReader(img))
+			if err != nil {
+				return fmt.Errorf("%w: %w", errGroupImageUpload, err)
+			}
+			material, err := s.markdownImageFor(ctx, c, img)
+			if err != nil {
+				return fmt.Errorf("%w: %w", errGroupImageUpload, err)
+			}
+			prefix += fmt.Sprintf("![群宠 #%dpx #%dpx](%s)\n", size.Width, size.Height, material.URL)
 		}
 		// GROUP_AT_MESSAGE_CREATE already has QQ's automatic mention.
 		// Store exactly the delivered body, without our mention prefix.
@@ -652,6 +665,15 @@ func (s *Service) sendFormattedWithKeyboard(ctx context.Context, c Config, j Job
 		body["markdown"] = map[string]string{"content": prefix + deliveredText}
 		if keyboard != nil {
 			body["keyboard"] = keyboard
+		}
+	}
+	if j.PetReply {
+		current, err := s.Config(ctx)
+		if err != nil {
+			return err
+		}
+		if !current.petAvailable(c, j.GroupID) {
+			return ErrDisabled
 		}
 	}
 	raw, err := s.qqRequest(ctx, c, base+"/messages", body)

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 )
 
 const (
@@ -18,17 +19,20 @@ const (
 )
 
 type CheckinConfig struct {
-	CouponTemplateID   int64                      `json:"coupon_template_id,omitempty"`
-	CouponQuantity     int                        `json:"coupon_quantity,omitempty"`
-	Milestones         []CheckinMilestone         `json:"milestones"`
-	StreakReward       *GrowthReward              `json:"streak_reward,omitempty"`
-	StreakDays         int                        `json:"streak_days"`
-	StreakChances      int                        `json:"streak_chances"`
-	Growth             GrowthConfig               `json:"growth"`
-	Enabled            bool                       `json:"enabled"`
-	MinAmount          float64                    `json:"min_amount"`
-	MaxAmount          float64                    `json:"max_amount"`
-	RewardDistribution *CheckinRewardDistribution `json:"reward_distribution,omitempty"`
+	GrowthHistoryCutoff *time.Time                 `json:"growth_history_cutoff,omitempty"`
+	CountingEligibility *CheckinEligibilityRules   `json:"counting_eligibility,omitempty"`
+	Eligibility         *CheckinEligibilityRules   `json:"eligibility,omitempty"`
+	CouponTemplateID    int64                      `json:"coupon_template_id,omitempty"`
+	CouponQuantity      int                        `json:"coupon_quantity,omitempty"`
+	Milestones          []CheckinMilestone         `json:"milestones"`
+	StreakReward        *GrowthReward              `json:"streak_reward,omitempty"`
+	StreakDays          int                        `json:"streak_days"`
+	StreakChances       int                        `json:"streak_chances"`
+	Growth              GrowthConfig               `json:"growth"`
+	Enabled             bool                       `json:"enabled"`
+	MinAmount           float64                    `json:"min_amount"`
+	MaxAmount           float64                    `json:"max_amount"`
+	RewardDistribution  *CheckinRewardDistribution `json:"reward_distribution,omitempty"`
 	RechargeRequirement
 }
 type InviteConfig struct {
@@ -71,8 +75,6 @@ type LotteryPrize struct {
 type LotteryConfig struct {
 	Enabled          bool           `json:"enabled"`
 	Title            string         `json:"title"`
-	RechargeStep     float64        `json:"-"`
-	ChancesPerStep   int64          `json:"-"`
 	Prizes           []LotteryPrize `json:"prizes"`
 	GuaranteeEnabled bool           `json:"guarantee_enabled"`
 	GuaranteeEvery   int64          `json:"guarantee_every"`
@@ -108,7 +110,9 @@ func loadCheckinConfig(ctx context.Context, db queryRower, legacy float64) (Chec
 	c.RewardDistribution = c.rewardDistribution()
 	c.RechargeWindowDays = c.windowDays()
 	c.StreakDays = c.streakDays()
-	return normalizeCheckinMilestones(c), err
+	c = normalizeCheckinMilestones(c)
+	applyGrowthHistoryCutoff(&c)
+	return c, err
 }
 func (s *Service) CheckinConfig(ctx context.Context) (CheckinConfig, error) {
 	c, err := s.Config(ctx)
@@ -123,19 +127,10 @@ func readLotteryConfig(ctx context.Context, db queryRower) (LotteryConfig, error
 	return c, err
 }
 func loadLotteryConfig(ctx context.Context, db queryRower) (LotteryConfig, error) {
-	c, err := readLotteryConfig(ctx, db)
-	if err != nil {
-		return c, err
-	}
-	var checkin CheckinConfig
-	_, err = readActivityConfig(ctx, db, checkinConfigKey, &checkin)
-	if task := checkin.Growth.lotteryRechargeTask(); task != nil {
-		c.RechargeStep, c.ChancesPerStep = task.Target, int64(task.reward().Quantity)
-	}
-	return c, err
+	return readLotteryConfig(ctx, db)
 }
 func (s *Service) LotteryConfig(ctx context.Context) (LotteryConfig, error) {
-	return readLotteryConfig(ctx, s.db)
+	return loadLotteryConfig(ctx, s.db)
 }
 func validRewardAmount(n float64) bool {
 	return !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 0 && n <= 1000 && math.Abs(n*1e8-math.Round(n*1e8)) <= .001
@@ -199,7 +194,13 @@ func validateCheckin(c CheckinConfig) error {
 	if !validRewardAmount(c.MinAmount) || !validRewardAmount(c.MaxAmount) || c.MinAmount > c.MaxAmount {
 		return errors.New("签到金额需在 0 到 1000 USD 之间，最多 8 位小数，最低金额不能高于最高金额")
 	}
-	return validateRechargeRequirement(c.RechargeRequirement)
+	if err := validateRechargeRequirement(c.RechargeRequirement); err != nil {
+		return err
+	}
+	if err := validateCheckinEligibility(c.Eligibility); err != nil {
+		return err
+	}
+	return validateCheckinEligibility(c.CountingEligibility)
 }
 func validateLottery(c LotteryConfig) error {
 	if strings.TrimSpace(c.Title) == "" || len([]rune(c.Title)) > 60 {
@@ -278,6 +279,14 @@ func (s *Service) saveActivityConfig(ctx context.Context, key string, lock int64
 		if next.Milestones == nil {
 			next.Milestones = current.Milestones
 		}
+		// Older clients must not remove conditions they cannot display.
+		// An explicit empty group list is how new clients clear the gate.
+		if next.Eligibility == nil {
+			next.Eligibility = current.Eligibility
+		}
+		if next.CountingEligibility == nil {
+			next.CountingEligibility = current.CountingEligibility
+		}
 		switch section {
 		case "checkin":
 			next.Growth = current.Growth
@@ -298,9 +307,28 @@ func (s *Service) saveActivityConfig(ctx context.Context, key string, lock int64
 		if e = validateCheckin(next); e != nil {
 			return e
 		}
+		if e = setGrowthRuleStarts(ctx, tx, previous, &next); e != nil {
+			return e
+		}
 		c = next
 	case lotteryConfigKey:
-		current, e := readLotteryConfig(ctx, tx)
+		current, e := loadLotteryConfig(ctx, tx)
+		if e != nil {
+			return e
+		}
+		if e = checkConfigVersion(ctx, current); e != nil {
+			return e
+		}
+		next, ok := c.(LotteryConfig)
+		if !ok {
+			return errors.New("invalid lottery configuration")
+		}
+		if e = validateLottery(next); e != nil {
+			return e
+		}
+		c = next
+	case recommendationConfigKey:
+		current, e := readRecommendationConfig(ctx, tx)
 		if e != nil {
 			return e
 		}

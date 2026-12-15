@@ -75,8 +75,9 @@ export default {
     guideSecretHint: "配置中的 YOUR_API_KEY 请替换成您已保存的完整 Key。完整 Key 仅在创建或重新生成时显示。",
 
     groupChannelStatus: {
-      recent: '最近渠道健康状态，右侧为最新区间',
-      composite: '多个平台按每个区间中最差的已知健康状态显示',
+      sample: '近 {count} 次',
+      summary: '最近 90 分钟内最后 {count} 次请求的成功率为 {rate}，右侧为最新请求',
+      segment: '{count} 次请求中成功 {passed} 次',
       unavailable: '状态暂不可用',
     },
     title: 'API 密钥',
@@ -333,6 +334,11 @@ export default {
     ccsClientSelect: {
       title: '选择客户端',
       description: '请选择您要导入到 CC-Switch 的客户端类型：',
+      transportTitle: '选择 Codex 传输方式',
+      codexHttp: 'Codex CLI (HTTP)',
+      codexHttpDesc: '使用 HTTP 流式传输',
+      codexWebSocket: 'Codex CLI (WebSocket)',
+      codexWebSocketDesc: '需要网关及所用反向代理支持 WebSocket',
       claudeCode: 'Claude Code',
       claudeCodeDesc: '导入为 Claude Code 配置',
       geminiCli: 'Gemini CLI',
@@ -402,6 +408,7 @@ export default {
     actualCost: '实际',
     accountCost: '成本',
     userBilled: '用户扣费',
+    notPriced: '未计价',
     accountBilled: '账号计费',
     resetNow: '现在',
     resetPending: '待刷新',
@@ -513,6 +520,7 @@ export default {
     original: '原始',
     billed: '计费',
     noRecords: '未找到使用记录，请尝试调整筛选条件。',
+    statsUnavailable: '用量统计暂不可用',
     failedToLoad: '加载使用记录失败',
     noDataToExport: '没有可导出的数据',
     exportSuccess: '使用数据导出成功',
@@ -585,7 +593,8 @@ export default {
       zhipu: '智谱 GLM',
       deepseek: 'DeepSeek',
       minimax: 'MiniMax',
-      opencode_go: 'OpenCode'
+      opencode_go: 'OpenCode',
+      ollama_cloud: 'Ollama Cloud'
     },
     // 检查模式（监控条目的工作方式）
     checkMode: {
@@ -886,6 +895,7 @@ export default {
     rpmLimit: 'RPM 限制',
     rpmUnlimited: '不限制',
     memberSince: '注册时间',
+    myTags: '我的标签',
     overviewTitle: '账户总览',
     overviewDescription: '快速查看账号状态、资料来源与常用设置。',
     basicsTitle: '资料与头像',

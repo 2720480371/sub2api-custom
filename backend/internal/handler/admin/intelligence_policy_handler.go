@@ -4,10 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -48,6 +46,29 @@ func (h *SettingHandler) UpdateIntelligenceVisibility(c *gin.Context) {
 	response.Success(c, gin.H{"enabled": *req.Enabled})
 }
 
+func (h *ScheduledTestHandler) GetIntelligenceWorkflow(c *gin.Context) {
+	workflow, err := h.scheduledTestSvc.IntelligenceWorkflow(c.Request.Context())
+	if err != nil {
+		response.InternalError(c, "unable to read intelligence workflow")
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	response.Success(c, workflow)
+}
+
+func (h *ScheduledTestHandler) SetIntelligenceWorkflow(c *gin.Context) {
+	var req service.IntelligenceWorkflow
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "invalid workflow")
+		return
+	}
+	if err := h.scheduledTestSvc.SetIntelligenceWorkflow(c.Request.Context(), &req); err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
+	response.Success(c, req)
+}
+
 func (h *ScheduledTestHandler) IntelligenceOverview(c *gin.Context) {
 	id, ok := intelligenceID(c)
 	if !ok {
@@ -65,7 +86,16 @@ func (h *ScheduledTestHandler) IntelligenceArtwork(c *gin.Context) {
 	if !ok {
 		return
 	}
-	html, err := h.scheduledTestSvc.IntelligenceArtwork(c.Request.Context(), id)
+	index := -1
+	if param, ok := c.GetQuery("index"); ok {
+		n, err := strconv.Atoi(param)
+		if err != nil || n < 0 {
+			response.BadRequest(c, "invalid artwork index")
+			return
+		}
+		index = n
+	}
+	html, err := h.scheduledTestSvc.IntelligenceArtwork(c.Request.Context(), id, index)
 	if errors.Is(err, sql.ErrNoRows) {
 		response.NotFound(c, "artwork unavailable")
 		return
@@ -105,8 +135,7 @@ func (h *ScheduledTestHandler) ReviewIntelligenceArt(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"verdict": req.Verdict})
 }
 
-// Count the same account/model pairs as the execution snapshot. The response
-// contains only IDs and counts; account configuration stays with the service.
+// Preview the same targets and reasoning options used when saving the policy.
 func (h *GroupHandler) IntelligenceScope(c *gin.Context) {
 	var req struct {
 		Groups   []int64  `json:"group_ids" binding:"required,min=1,max=100,dive,gt=0"`
@@ -117,50 +146,14 @@ func (h *GroupHandler) IntelligenceScope(c *gin.Context) {
 		response.BadRequest(c, "invalid detection scope")
 		return
 	}
-	excluded := make(map[int64]bool, len(req.Excluded))
-	for _, id := range req.Excluded {
-		excluded[id] = true
+	scope, err := service.BuildIntelligenceScope(req.Groups, req.Models, req.Excluded, func(group int64) ([]service.Account, error) {
+		return h.adminService.ListAccountsForSchedulerScoreFilter(c.Request.Context(), service.PlatformOpenAI, "", "", "", group, "")
+	})
+	if err != nil {
+		response.InternalError(c, "unable to load detection scope")
+		return
 	}
-	seen := map[int64]int{}
-	counts := map[int64]int{}
-	now := time.Now()
-	ids := []int64{}
-	total := 0
-	for _, group := range req.Groups {
-		if _, ok := counts[group]; ok {
-			continue
-		}
-		accounts, err := h.adminService.ListAccountsForSchedulerScoreFilter(c.Request.Context(), service.PlatformOpenAI, "", "", "", group, "")
-		if err != nil {
-			response.InternalError(c, "unable to load detection scope")
-			return
-		}
-		counts[group] = 0
-		for i := range accounts {
-			a := &accounts[i]
-			if excluded[a.ID] || !a.IntelligenceMonitoringEligible(now) {
-				continue
-			}
-			n, ok := seen[a.ID]
-			if !ok {
-				for _, model := range req.Models {
-					if a.SupportsIntelligenceModel(model) {
-						n++
-					}
-				}
-				seen[a.ID] = n
-				if n > 0 || len(req.Models) == 0 {
-					ids = append(ids, a.ID)
-					total += n
-				}
-			}
-			if n > 0 || len(req.Models) == 0 {
-				counts[group]++
-			}
-		}
-	}
-	slices.Sort(ids)
-	c.JSON(http.StatusOK, gin.H{"account_ids": ids, "group_counts": counts, "targets": total})
+	c.JSON(http.StatusOK, scope)
 }
 
 func (h *ScheduledTestHandler) ReleaseIntelligenceHold(c *gin.Context) {

@@ -1,5 +1,6 @@
 export default {
   common: {
+    imagePreview: 'Image preview',
     newFeature: 'New',
     dismissNewFeature: 'Dismiss new feature notice',
     loading: 'Loading...',
@@ -55,6 +56,8 @@ export default {
     close: 'Close',
     toggleMenu: 'Toggle menu',
     userMenu: 'User menu',
+    switchToAdminWorkspace: 'Open admin console',
+    switchToUserWorkspace: 'Return to user workspace',
     pageNotFound: 'Page not found',
     enabled: 'Enabled',
     disabled: 'Disabled',
@@ -166,6 +169,23 @@ export default {
 
   // Navigation
   nav: {
+    collapseSidebar: 'Collapse sidebar',
+    expandSidebar: 'Expand sidebar',
+    adminWorkspace: 'Admin workspace',
+    personalWorkspace: 'Personal workspace',
+    workspaceSection: 'Workspace',
+    billingSection: 'Billing',
+    operationsSection: 'Operations',
+    businessSection: 'Users & billing',
+    settingsSection: 'Settings',
+    adminShortcut: 'Admin',
+    dashboardShortcut: 'Home',
+    keysShortcut: 'Keys',
+    monitorShortcut: 'Status',
+    rechargeShortcut: 'Top up',
+    subscribeShortcut: 'Plans',
+    purchaseShortcut: 'Billing',
+    userShortcut: 'Personal',
     dashboard: 'Dashboard',
     announcements: 'Announcements',
     apiKeys: 'API Keys',

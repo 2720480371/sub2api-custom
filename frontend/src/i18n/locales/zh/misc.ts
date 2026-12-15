@@ -184,7 +184,7 @@ export default {
       groupManage: {
         title: '📦 第一步：分组管理',
         description:
-          '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;"><b>什么是分组？</b></p><p style="margin-bottom: 12px;">分组是 Sub2API 的核心概念，它就像一个"服务套餐"：</p><ul style="margin-left: 20px; margin-bottom: 12px; font-size: 13px;"><li>🎯 每个分组可以包含多个上游账号</li><li>💰 每个分组有独立的计费倍率</li><li>👥 可以设置为公开或专属分组</li></ul><p style="margin-top: 12px; padding: 8px 12px; background: #f0fdf4; border-left: 3px solid #10b981; border-radius: 4px; font-size: 13px;"><b>💡 示例：</b>您可以创建"VIP专线"（高倍率）和"免费试用"（低倍率）两个分组</p><p style="margin-top: 16px; color: #10b981; font-weight: 600;">👉 点击左侧的"分组管理"开始</p></div>'
+          '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;"><b>什么是分组？</b></p><p style="margin-bottom: 12px;">分组是 Sub2API 的核心概念，它就像一个"服务套餐"：</p><ul style="margin-left: 20px; margin-bottom: 12px; font-size: 13px;"><li>🎯 每个分组可以包含多个上游账号</li><li>💰 每个分组有独立的计费倍率</li><li>👥 可以设置为公开或专属分组</li></ul><p style="margin-top: 12px; padding: 8px 12px; background: #f0fdf4; border-left: 3px solid #10b981; border-radius: 4px; font-size: 13px;"><b>💡 示例：</b>您可以创建"VIP专线"（高倍率）和"免费试用"（低倍率）两个分组</p><p style="margin-top: 16px; color: #10b981; font-weight: 600;">👉 点击导航菜单中的"分组管理"开始</p></div>'
       },
       createGroup: {
         title: '➕ 创建新分组',
@@ -223,7 +223,7 @@ export default {
       accountManage: {
         title: '🔗 第二步：添加账号',
         description:
-          '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;"><b>太棒了！分组已创建成功 🎉</b></p><p style="margin-bottom: 12px;">现在需要添加上游 AI 服务商的账号，让分组能够实际提供服务。</p><div style="padding: 8px 12px; background: #eff6ff; border-left: 3px solid #3b82f6; border-radius: 4px; font-size: 13px; margin-bottom: 12px;"><b>🔑 账号的作用：</b><ul style="margin: 8px 0 0 16px;"><li>连接到上游 AI 服务（Claude、GPT 等）</li><li>一个分组可以包含多个账号（负载均衡）</li><li>支持 OAuth 和 Session Key 两种方式</li></ul></div><p style="margin-top: 16px; color: #10b981; font-weight: 600;">👉 点击左侧的"账号管理"</p></div>'
+          '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;"><b>太棒了！分组已创建成功 🎉</b></p><p style="margin-bottom: 12px;">现在需要添加上游 AI 服务商的账号，让分组能够实际提供服务。</p><div style="padding: 8px 12px; background: #eff6ff; border-left: 3px solid #3b82f6; border-radius: 4px; font-size: 13px; margin-bottom: 12px;"><b>🔑 账号的作用：</b><ul style="margin: 8px 0 0 16px;"><li>连接到上游 AI 服务（Claude、GPT 等）</li><li>一个分组可以包含多个账号（负载均衡）</li><li>支持 OAuth 和 Session Key 两种方式</li></ul></div><p style="margin-top: 16px; color: #10b981; font-weight: 600;">👉 点击导航菜单中的"账号管理"</p></div>'
       },
       createAccount: {
         title: '➕ 添加新账号',
@@ -265,10 +265,14 @@ export default {
         description:
           '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;">确认信息无误后，点击保存按钮。</p><div style="padding: 8px 12px; background: #eff6ff; border-left: 3px solid #3b82f6; border-radius: 4px; font-size: 13px; margin-bottom: 12px;"><b>📌 OAuth 授权流程：</b><ul style="margin: 8px 0 0 16px;"><li>点击保存后会跳转到服务商页面</li><li>在服务商页面完成登录授权</li><li>授权成功后自动返回</li></ul></div><p style="padding: 8px 12px; background: #f0fdf4; border-left: 3px solid #10b981; border-radius: 4px; font-size: 13px;"><b>📌 下一步：</b>账号添加成功后，我们将创建 API 密钥</p><p style="margin-top: 12px; color: #10b981; font-weight: 600;">👉 点击"保存"按钮</p></div>'
       },
+      switchToUser: {
+        title: '返回用户端',
+        description: '个人 API 密钥在用户端创建和管理。点击顶部的「返回用户端」继续。'
+      },
       keyManage: {
         title: '🔑 第三步：生成密钥',
         description:
-          '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;"><b>恭喜！账号配置完成 🎉</b></p><p style="margin-bottom: 12px;">最后一步，生成 API Key 来测试服务是否正常工作。</p><div style="padding: 8px 12px; background: #eff6ff; border-left: 3px solid #3b82f6; border-radius: 4px; font-size: 13px; margin-bottom: 12px;"><b>🔑 API Key 的作用：</b><ul style="margin: 8px 0 0 16px;"><li>用于调用 AI 服务的凭证</li><li>每个 Key 绑定一个分组</li><li>可以设置配额和有效期</li><li>支持独立的使用统计</li></ul></div><p style="margin-top: 16px; color: #10b981; font-weight: 600;">👉 点击左侧的"API 密钥"</p></div>'
+          '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;"><b>恭喜！账号配置完成 🎉</b></p><p style="margin-bottom: 12px;">最后一步，生成 API Key 来测试服务是否正常工作。</p><div style="padding: 8px 12px; background: #eff6ff; border-left: 3px solid #3b82f6; border-radius: 4px; font-size: 13px; margin-bottom: 12px;"><b>🔑 API Key 的作用：</b><ul style="margin: 8px 0 0 16px;"><li>用于调用 AI 服务的凭证</li><li>每个 Key 绑定一个分组</li><li>可以设置配额和有效期</li><li>支持独立的使用统计</li></ul></div><p style="margin-top: 16px; color: #10b981; font-weight: 600;">👉 在用户端导航菜单中点击"API 密钥"</p></div>'
       },
       createKey: {
         title: '➕ 创建密钥',
@@ -305,7 +309,7 @@ export default {
       keyManage: {
         title: '🔑 API 密钥管理',
         description:
-          '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;">在这里管理您的所有 API 访问密钥。</p><p style="padding: 8px 12px; background: #eff6ff; border-left: 3px solid #3b82f6; border-radius: 4px; font-size: 13px;"><b>📌 什么是 API 密钥？</b><br/>API 密钥是您访问 AI 服务的凭证，就像一把钥匙，让您的应用能够调用 AI 能力。</p><p style="margin-top: 12px; color: #10b981; font-weight: 600;">👉 点击进入密钥页面</p></div>'
+          '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;">在这里管理您的所有 API 访问密钥。</p><p style="padding: 8px 12px; background: #eff6ff; border-left: 3px solid #3b82f6; border-radius: 4px; font-size: 13px;"><b>📌 什么是 API 密钥？</b><br/>API 密钥是您访问 AI 服务的凭证，就像一把钥匙，让您的应用能够调用 AI 能力。</p><p style="margin-top: 12px; color: #10b981; font-weight: 600;">👉 点击导航菜单中的「API 密钥」</p></div>'
       },
       createKey: {
         title: '➕ 创建新密钥',
@@ -334,6 +338,103 @@ export default {
 
   // Payment System
   payment: {
+    qqCheckout: {
+      title: 'QQ 充值付款',
+      intro: '无需登录。付款将充值到发起本次指令的 QQ 已绑定账户，到账账户和金额不可更改。',
+      credit: '预计到账',
+      bonus: '其中赠送',
+      fee: '手续费率（已含在实付金额中）',
+      expires: '付款截止时间',
+      pending: '等待付款。请核对实付金额和币种，本页会自动更新支付结果。',
+      confirming: '正在确认支付及余额入账，请勿重复付款。',
+      completed: '充值已到账，可以返回 QQ 查询余额。',
+      expired: '订单已过期，请勿继续付款。如需充值，请在 QQ 重新发起指令。',
+      closed: '订单状态：{status}。本订单已停止收款，请勿再次付款。',
+      missing: '付款链接不完整，请打开 QQ 机器人发送的完整链接。',
+      invalid: '付款链接无效或已失效，请返回 QQ 查询充值结果；需要充值时重新发起指令。',
+      loadFailed: '暂时无法加载付款信息，请稍后刷新。若已经付款，请勿重复支付。',
+      unavailable: '本单付款信息暂不可用，请刷新或返回 QQ 查看提示。',
+      openPayment: '打开支付页面',
+      refresh: '刷新支付状态',
+      copied: '已复制',
+      copyFailed: '复制失败，请手动复制上方内容。',
+      footer: '此链接仅用于本次充值。请勿转发付款链接。',
+    },
+    usdt: {
+      "title": "USDT 充值",
+      liveRate: '实时汇率',
+      convertedAmount: '实付折合人民币',
+      allocateOnConfirm: '点击确认支付后分配并保留付款金额，最高优惠 1%，最终金额、汇率和到账额度将在弹窗中显示。',
+      baseAmount: '优惠前金额',
+      discountAmount: '本单优惠',
+      rateSource: '币安快捷区买入参考价（USDT/CNY）',
+      rateLoading: '正在获取 USDT 汇率…',
+      rateUnavailable: '暂时无法获取 USDT 汇率。',
+      rateChanged: 'USDT 汇率已更新，请核对金额后重新确认。',
+      "network": "转账网络",
+      "ratePreview": "币安实时参考汇率：1 USDT = ¥{rate}，下单时锁定",
+      "quoteNotice": "充值金额按人民币计算。请使用所选链上网络转账，最终付款金额在确认支付后显示。",
+      "deadlineNotice": "请预留网络确认时间。系统须在倒计时结束前确认到账，逾期款项需人工核对。",
+      "minimum": "该网络实际到账需大于 {amount} USDT，请调整金额或网络。",
+      "back": "返回充值",
+      "openOrder": "查看充值订单",
+      "orderStatus": {
+        "confirming": "到账确认中",
+        "review": "待人工核对",
+        "creditPending": "余额入账中"
+      },
+      "resumedOrder": "已打开你原有的链上充值订单。要更换金额或网络，请先取消原单。",
+      "confirming": "已检测到转账，正在等待确认。超过付款截止时间仍未确认的订单将过期，需人工核对。请勿再次付款。",
+      "creditPending": "款项已收到，正在处理余额入账。请勿再次付款。",
+      "success": "充值成功，余额已到账",
+      "review": "该订单需要人工核对，请联系管理员并提供订单号和交易哈希。请勿再次付款。",
+      "expired": "订单已过期，自动入账已关闭，请勿继续转账。如已付款或超时后才确认到账，请联系管理员并提供订单号和交易哈希。",
+      "networkLabel": "付款网络（务必一致）",
+      "networkWarning": "仅可通过 {network} 网络转入 USDT，选错网络可能无法到账。",
+      "qrNetwork": "仅限 {network}",
+      "qrAlt": "USDT 收款地址二维码",
+      "qrNotice": "二维码仅包含地址，请核对转账网络和付款金额。",
+      "exactAmount": "收款地址净到账金额",
+      "expectedCredit": "预计增加 {amount} 站内额度",
+      "address": "收款地址",
+      "copy": "复制金额",
+      "copyAddress": "复制地址",
+      "exactNotice": "收款地址净到账应为 {amount} USDT。请另付手续费，并核对提现页的实际到账金额。",
+      "waiting": "等待链上付款",
+      "orderAmount": "人民币充值金额",
+      "cnyPay": "人民币计价（活动及手续费后）",
+      "rate": "订单锁定汇率",
+      "check": "刷新状态",
+      "cancel": "取消支付",
+      "invalid": "订单信息不完整，暂时无法付款",
+      "error": "暂时无法核对订单，请稍后刷新。如已转账，请勿重复付款。",
+      "copied": "已复制",
+      "copyError": "复制失败，请手动复制",
+      "errors": {
+            "USDT_AMOUNT_OCCUPIED": "1% 优惠范围内暂无可用的两位小数付款金额，请调整充值额度、更换网络或稍后重试。",
+            "USDT_VERIFICATION_UNAVAILABLE": "暂时无法核实转账状态，订单仍保留。请稍后重试取消。",
+            "USDT_NETWORK_UNAVAILABLE": "该网络暂不可用或金额低于最小充值要求，请更换网络或金额。",
+            "USDT_NETWORK_REQUIRED": "请选择 USDT 转账网络。"
+      }
+},
+    binancePay: {
+      title: 'USDT 充值', receiver: '收款人 Binance UID', amount: '请支付完整金额', credited: '到账额度',
+      uidTransfer: '币安 UID 转账',
+      instructions: '打开币安 App → Pay / 支付 → 发送，使用下方 UID 向收款人支付 USDT。',
+      amountNote: '尾数用于识别本订单，请原样支付全部 8 位小数。请勿使用链上提现或其他币种。',
+      quoteNotice: '按所选人民币额度换算 USDT。下单后会增加不足 0.01 USDT 的识别尾数，请按订单金额付款。',
+      liveRate: '实时汇率',
+      convertedAmount: '实时折算',
+      expectedCredit: '预计增加余额',
+      rateSource: '币安快捷区买入参考价（USDT/CNY）',
+      rateLoading: '正在获取 USDT 汇率…',
+      rateUnavailable: '暂时无法获取 USDT 汇率。',
+      rateChanged: 'USDT 汇率已更新，请核对金额后重新确认。',
+      waiting: '等待收款确认', success: '已到账', expired: '订单已过期，请勿继续付款。如已付款，请检查到账状态。',
+      error: '暂时无法查询，请稍后重试。', invalid: '找不到可支付的币安订单。',
+      check: '刷新状态', copy: '复制', copied: '已复制', copyError: '无法复制，请手动选择并复制。', back: '返回充值', expires: '付款截止时间',
+    },
+
     title: '充值/订阅',
     amountLabel: '充值金额',
     paymentAmount: '支付金额',
@@ -358,6 +459,8 @@ export default {
       wxpay: '微信支付',
       stripe: 'Stripe',
       airwallex: 'Airwallex',
+      binance_usdt: 'USDT 链上充值',
+      binance_pay: 'USDT',
       card: '银行卡',
       link: 'Link',
       alipay_direct: '支付宝（直连）',
@@ -484,6 +587,9 @@ export default {
       GROUP_NOT_FOUND: '订阅分组不可用',
       GROUP_TYPE_MISMATCH: '分组类型不是订阅类型',
       TOO_MANY_PENDING: '待支付订单过多（最多 {max} 个），请先完成或取消现有订单',
+      PAYMENT_ORDER_RATE_LIMITED: '下单过于频繁，请稍后再试',
+      PAYMENT_ORDER_LIMIT_UNAVAILABLE: '暂时无法创建支付订单，请稍后再试',
+      USDT_RATE_ABNORMAL: 'USDT 汇率异常，已暂停创建新的 USDT 订单，请稍后再试',
       DAILY_LIMIT_EXCEEDED: '今日充值已达上限，剩余额度 {remaining}',
       PAYMENT_GATEWAY_ERROR: '支付方式不可用',
       NO_AVAILABLE_INSTANCE: '暂无可用的支付通道',

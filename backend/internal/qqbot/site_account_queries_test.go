@@ -6,6 +6,7 @@ import (
 	"errors"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/require"
@@ -124,14 +125,15 @@ func TestSiteAccountTodayUsageNeverWrites(t *testing.T) {
 	c := accountQueryConfig()
 	expectAccountQueryConfig(t, mock, c)
 	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT b.user_id FROM qq_bot_bindings").WithArgs(c.AppID, "trusted-member").WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(42))
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(*),COALESCE(SUM(input_tokens)")).WithArgs(42, sqlmock.AnyArg(), sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"count", "input", "output", "write", "read", "cost", "wallet", "subscription"}).AddRow(0, 0, 0, 0, 0, 0, 0, 0))
+	expectUsageIdentity(mock, c, 42, time.Now())
+	mock.ExpectQuery("SELECT COUNT").WithArgs(42, sqlmock.AnyArg(), sqlmock.AnyArg()).WillReturnRows(todayUsageStatsRows().AddRow(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, nil, nil))
 	mock.ExpectRollback()
 	result, err := New(db, nil, false, nil).querySiteInfoDetailed(context.Background(), c, Job{AppID: c.AppID, GroupID: "group", MemberID: "trusted-member"}, siteQuery{Kind: "today_usage"})
 	require.NoError(t, err)
 	require.Equal(t, "succeeded", result.Decision.Status)
-	require.Contains(t, result.Text, "请求：0 次")
-	require.Contains(t, result.Text, "今日用量")
+	require.NotNil(t, result.usageCard)
+	require.Zero(t, result.usageCard.Records)
+	require.Empty(t, result.Text)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -147,17 +149,14 @@ func TestSiteAccountLotteryChancesNeverSettlesEligibleRewards(t *testing.T) {
 	raw, err := json.Marshal(lottery)
 	require.NoError(t, err)
 	mock.ExpectQuery("SELECT value FROM settings").WithArgs(lotteryConfigKey).WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(string(raw)))
-	mock.ExpectQuery("SELECT value FROM settings").WithArgs(checkinConfigKey).WillReturnRows(sqlmock.NewRows([]string{"value"}))
 	mock.ExpectQuery("SELECT b.user_id FROM qq_bot_bindings").WithArgs(c.AppID, "trusted-member").WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(42))
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT COALESCE(SUM(CASE")).WithArgs(42).WillReturnRows(sqlmock.NewRows([]string{"sum"}).AddRow("0"))
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT COALESCE(SUM(value),0)::text")).WithArgs(42).WillReturnRows(sqlmock.NewRows([]string{"sum"}).AddRow("0"))
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(*) FROM qq_bot_lottery_draws")).WithArgs(42).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(*),COALESCE(SUM(bonus_chances_used),0) FROM qq_bot_lottery_draws")).WithArgs(42).WillReturnRows(sqlmock.NewRows([]string{"count", "bonus_used"}).AddRow(0, 0))
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT COALESCE(SUM(chances),0) FROM qq_bot_lottery_chance_grants")).WithArgs(42).WillReturnRows(sqlmock.NewRows([]string{"sum"}).AddRow(3))
 	mock.ExpectCommit()
 	result, err := New(db, nil, false, nil).querySiteInfoDetailed(context.Background(), c, Job{AppID: c.AppID, GroupID: "group", MemberID: "trusted-member"}, siteQuery{Kind: "lottery_chances"})
 	require.NoError(t, err)
 	require.Equal(t, "succeeded", result.Decision.Status)
-	require.Contains(t, result.Text, "剩余抽奖次数：3 次")
+	require.Contains(t, result.Text, "剩余抽奖：3 次")
 	require.NotContains(t, result.Text, "再充值")
 	require.NoError(t, mock.ExpectationsWereMet(), "no settlement or balance mutation may occur")
 }

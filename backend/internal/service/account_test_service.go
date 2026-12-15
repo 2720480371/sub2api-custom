@@ -50,16 +50,12 @@ const (
 
 // TestEvent represents a SSE event for account testing
 type TestEvent struct {
-	UpstreamStatus    int    `json:"upstream_status,omitempty"`
-	UpstreamModel     string `json:"upstream_model,omitempty"`
-	RequestID         string `json:"request_id,omitempty"`
-	UpstreamErrorCode string `json:"upstream_error_code,omitempty"`
-	Type              string `json:"type"`
-	Text              string `json:"text,omitempty"`
-	Model             string `json:"model,omitempty"`
-	Status            string `json:"status,omitempty"`
-	Code              string `json:"code,omitempty"`
-	ImageURL          string `json:"image_url,omitempty"`
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Status   string `json:"status,omitempty"`
+	Code     string `json:"code,omitempty"`
+	ImageURL string `json:"image_url,omitempty"`
 	// AudioURL / VideoURL are data: or https URLs for in-browser media players.
 	AudioURL string `json:"audio_url,omitempty"`
 	VideoURL string `json:"video_url,omitempty"`
@@ -200,8 +196,6 @@ func normalizeGrokAccountTestMode(mode string) string {
 // AccountTestService handles account testing operations
 type AccountTestService struct {
 	astraSchedulingStop       func()
-	bpsProbeMu                sync.Mutex
-	bpsProbeAccounts          map[int64]struct{}
 	astraGatewayActionMu      sync.Mutex
 	astraSetupMu              sync.Mutex
 	astraGatewayTestMu        sync.Mutex
@@ -211,6 +205,7 @@ type AccountTestService struct {
 	astraSetupStatus          AstraSetupStatus
 	astraGatewayLastTest      *AstraGatewayTestResult
 	qualityOperations         QualityOperationsRepository
+	qualityPricing            *ModelPricingResolver
 	accountRepo               AccountRepository
 	geminiTokenProvider       *GeminiTokenProvider
 	claudeTokenProvider       *ClaudeTokenProvider
@@ -488,6 +483,12 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 	}
 
 	// Route to platform-specific test method
+	// Ollama Cloud 有专属测试路径（默认测试模型取账号可出站模型、原生 Responses 探针），
+	// 须先于下面按入站协议分流的通用分支。
+	if account.IsOllamaCloud() {
+		return s.testOllamaCloudAccountConnection(c, account, modelID, prompt)
+	}
+
 	// 按入站协议分流的多协议供应商（国产厂商等）：按账号协议选测试路径。
 	if account.RoutesProtocolByInbound() {
 		switch account.GetAPIProtocol() {
@@ -559,24 +560,65 @@ func (s *AccountTestService) testModelRoutedAccountConnection(c *gin.Context, ac
 	case APIProtocolAnthropic:
 		return s.testCNProviderAnthropicConnection(c, account, testModelID, prompt)
 	case APIProtocolResponses:
-		return s.testModelRoutedResponsesConnection(c, account, testModelID, prompt)
+		return s.testNativeResponsesConnection(c, account, testModelID, prompt)
 	default:
 		return s.testCNProviderChatCompletionsConnection(c, account, testModelID, prompt)
 	}
 }
 
-func (s *AccountTestService) testModelRoutedResponsesConnection(c *gin.Context, account *Account, testModelID string, prompt string) error {
+// testNativeResponsesConnection probes a multi-protocol API-key account's
+// native Responses endpoint (the same probe the adaptive path uses, including
+// the stateless body normalization). Shared by OpenCode Go and Ollama Cloud.
+func (s *AccountTestService) testNativeResponsesConnection(c *gin.Context, account *Account, testModelID, prompt string) error {
 	authToken := strings.TrimSpace(account.GetOpenAIProtocolAPIKey())
 	if authToken == "" {
 		return s.sendErrorAndEnd(c, "No API key available")
 	}
+	mappedModelID := account.GetMappedModel(testModelID)
 	c.Writer.Header().Set("Content-Type", "text/event-stream")
 	c.Writer.Header().Set("Cache-Control", "no-cache")
 	c.Writer.Header().Set("Connection", "keep-alive")
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
 	c.Writer.Flush()
-	s.sendEvent(c, TestEvent{Type: "test_start", Model: testModelID})
-	return s.testCNProviderAdaptiveResponsesConnection(c, account, testModelID, authToken, prompt)
+	s.sendEvent(c, TestEvent{Type: "test_start", Model: mappedModelID})
+	return s.testCNProviderAdaptiveResponsesConnection(c, account, mappedModelID, authToken, prompt)
+}
+
+// testOllamaCloudAccountConnection probes an Ollama Cloud account's native
+// endpoints per GetAPIProtocol. Falling through to the generic Claude tester
+// sent Claude Code payloads to {base}/v1/messages?beta=true, so ollama accounts
+// always failed the connection test regardless of account health. Adaptive
+// (the default protocol for ollama_cloud) probes Chat Completions + Anthropic
+// + native Responses in sequence; a pinned protocol probes that single endpoint.
+func (s *AccountTestService) testOllamaCloudAccountConnection(c *gin.Context, account *Account, modelID string, prompt string) error {
+	testModelID := strings.TrimSpace(modelID)
+	if testModelID == "" {
+		// 无静态目录：默认探测账号自身的第一个可出站模型（保存期门禁保证
+		// mapping 或 allowed_models 至少其一非空）。
+		testModelID = defaultOllamaCloudTestModel(account)
+	}
+	switch account.GetAPIProtocol() {
+	case APIProtocolAdaptive:
+		// 复用 CN adaptive 三端点探针：base_url 解析、Anthropic Bearer 头与
+		// Responses 无状态归一化均已按 ollama_cloud 适配。
+		return s.testCNProviderAdaptiveConnection(c, account, testModelID, prompt)
+	case APIProtocolAnthropic:
+		return s.testCNProviderAnthropicConnection(c, account, testModelID, prompt)
+	case APIProtocolResponses:
+		return s.testNativeResponsesConnection(c, account, testModelID, prompt)
+	default:
+		return s.testCNProviderChatCompletionsConnection(c, account, testModelID, prompt)
+	}
+}
+
+// defaultOllamaCloudTestModel 返回 ollama_cloud 账号连接测试的默认模型：
+// model_mapping 目标优先，其次 extra.allowed_models 首项；两者皆空时退回
+// OpenAI 测试模型（仅出现在未过保存期门禁的账号上，由上游报错暴露）。
+func defaultOllamaCloudTestModel(account *Account) string {
+	if models := ollamaCloudOutboundModelNames(account); len(models) > 0 {
+		return models[0]
+	}
+	return openai.DefaultTestModel
 }
 
 func (s *AccountTestService) testCNProviderChatCompletionsConnection(c *gin.Context, account *Account, modelID string, prompt string) error {
@@ -925,28 +967,15 @@ func (s *AccountTestService) testBedrockAccountConnection(c *gin.Context, ctx co
 // testOpenAIAccountConnection tests an OpenAI account's connection
 func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account *Account, modelID string, prompt string, mode string) error {
 	ctx := c.Request.Context()
+	if account.hasRetiredOAuthClient() {
+		return s.sendErrorAndEnd(c, errRetiredOAuthClient.Error())
+	}
 	mode = normalizeAccountTestMode(mode)
 
 	// Default to openai.DefaultTestModel for OpenAI testing
 	testModelID := modelID
 	if testModelID == "" {
 		testModelID = openai.DefaultTestModel
-	}
-	// Account probes must follow the selected model's BPS route as real user
-	// requests do. Forward retains the authoritative VM binding's priority.
-	if mode == AccountTestModeBPSTools {
-		if s.openaiGatewayService == nil || !s.openaiGatewayService.excelBPSGloballyEnabled(ctx) {
-			return s.sendErrorAndEnd(c, "Excel BPS is disabled globally or its test gateway is unavailable")
-		}
-		return s.testExcelBPSToolRoundtrip(c, account, testModelID)
-	}
-	bpsEnabled := s.openaiGatewayService == nil || s.openaiGatewayService.excelBPSGloballyEnabled(ctx)
-	if bpsEnabled && account.IsExcelBPSEnabledForModel(testModelID) {
-		return s.testExcelBPSAccountConnection(c, account, testModelID, prompt)
-	}
-
-	if account.IsExcelOAuth() {
-		return s.sendErrorAndEnd(c, errExcelOAuthRouteUnavailable.Error())
 	}
 
 	// Align test routing with gateway behavior: OpenAI accounts apply normal
@@ -1051,6 +1080,7 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	}
 	beginAccountTestModelAttempt(c, upstreamTestModelID)
 
+	ctx = withAccountTestBillingEffort(ctx, payloadBytes, upstreamTestModelID)
 	req, err := http.NewRequestWithContext(ctx, "POST", apiURL, bytes.NewReader(payloadBytes))
 	if err != nil {
 		return s.sendErrorAndEnd(c, "Failed to create request")
@@ -1465,6 +1495,7 @@ func (s *AccountTestService) testGrokResponsesConnection(c *gin.Context, ctx con
 	}
 	beginAccountTestModelAttempt(c, testModelID)
 
+	ctx = withAccountTestBillingEffort(ctx, payloadBytes, testModelID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL, bytes.NewReader(payloadBytes))
 	if err != nil {
 		return s.sendErrorAndEnd(c, "Failed to create Grok request")
@@ -2356,6 +2387,7 @@ func (s *AccountTestService) testOpenAIChatCompletionsConnection(
 	s.sendEvent(c, TestEvent{Type: "status", Text: "正在通过 /v1/chat/completions 测试连接"})
 	beginAccountTestModelAttempt(c, testModelID)
 
+	ctx = withAccountTestBillingEffort(ctx, payloadBytes, testModelID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL, bytes.NewReader(payloadBytes))
 	if err != nil {
 		return s.sendErrorAndEnd(c, "Failed to create Chat Completions request")
@@ -3821,7 +3853,7 @@ func (s *AccountTestService) RunTestBackgroundWithPromptAndReasoning(ctx context
 	}
 	if usage.deferred != nil {
 		usage.finishQualitySettlements("")
-		usage.recordScheduledTestUsage(ctx, s.qualityOperations, result.ExecutionInfo.Attempts, modelID, reasoningEffort)
+		s.recordScheduledTestUsage(ctx, usage.account, result.ExecutionInfo.Attempts, modelID, reasoningEffort)
 		result.ExecutionInfo.FailureKind = "quality_deferred"
 		result.ExecutionInfo.NextCheckAt = &usage.deferred.Until
 		result.ErrorMessage = usage.deferred.Error()
@@ -3832,7 +3864,7 @@ func (s *AccountTestService) RunTestBackgroundWithPromptAndReasoning(ctx context
 		result.ExecutionInfo.Attempts[n-1].FailureKind = result.ExecutionInfo.FailureKind
 	}
 	usage.finishQualitySettlements(result.ExecutionInfo.FailureKind)
-	usage.recordScheduledTestUsage(ctx, s.qualityOperations, result.ExecutionInfo.Attempts, modelID, reasoningEffort)
+	s.recordScheduledTestUsage(ctx, usage.account, result.ExecutionInfo.Attempts, modelID, reasoningEffort)
 	return result, nil
 }
 

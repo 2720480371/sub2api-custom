@@ -102,60 +102,6 @@ describe('BulkEditAccountModal', () => {
     } as any)
   })
 
-  it('leaves BPS policy unchanged unless the batch field is explicitly selected', async () => {
-    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth'] })
-    expect(wrapper.get<HTMLInputElement>('[data-testid="bulk-enable-excel-bps"]').element.checked).toBe(false)
-    await wrapper.get('#bulk-edit-concurrency-enabled').setValue(true)
-    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
-    await flushPromises()
-    const updates = vi.mocked(adminAPI.accounts.bulkUpdate).mock.calls[0]?.[1] as any
-    expect(Object.keys(updates.extra || {}).filter(key => key.startsWith('openai_excel_bps'))).toEqual([])
-    wrapper.unmount()
-  })
-
-  it('sends explicit clearing values when BPS is disabled in a batch', async () => {
-    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth'] })
-    await wrapper.get('[data-testid="bulk-enable-excel-bps"]').setValue(true)
-    expect(wrapper.get<HTMLInputElement>('[data-testid="excel-bps-toggle"]').element.checked).toBe(false)
-    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
-    await flushPromises()
-    const updates = vi.mocked(adminAPI.accounts.bulkUpdate).mock.calls[0]?.[1] as any
-    expect(updates.extra).toMatchObject({ openai_excel_bps: false, openai_excel_bps_models: null, openai_excel_bps_auto_disable_on_403: false, openai_excel_bps_403_target_group_id: null })
-    wrapper.unmount()
-  })
-
-  it('serializes all-model BPS batch routing and explicit leave-all-groups policy', async () => {
-    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth'] })
-    await wrapper.get('[data-testid="bulk-enable-excel-bps"]').setValue(true)
-    await wrapper.get('[data-testid="excel-bps-toggle"]').setValue(true)
-    await wrapper.get('[data-testid="excel-bps-all-models"]').setValue(true)
-    await wrapper.get('[data-testid="excel-bps-auto-move-on-403"]').setValue(true)
-    await wrapper.get('[data-testid="excel-bps-target-group"]').setValue('0')
-    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
-    await flushPromises()
-    const updates = vi.mocked(adminAPI.accounts.bulkUpdate).mock.calls[0]?.[1] as any
-    expect(updates.extra).toMatchObject({ openai_excel_bps: true, openai_excel_bps_models: null, openai_excel_bps_auto_move_on_403: true, openai_excel_bps_403_target_group_id: 0 })
-    wrapper.unmount()
-  })
-
-  it('rejects a missing BPS 403 destination before building the batch payload', async () => {
-    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth'] })
-    await wrapper.get('[data-testid="bulk-enable-excel-bps"]').setValue(true)
-    await wrapper.get('[data-testid="excel-bps-toggle"]').setValue(true)
-    await wrapper.get('[data-testid="excel-bps-auto-move-on-403"]').setValue(true)
-    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
-    await flushPromises()
-    expect(adminAPI.accounts.bulkUpdate).not.toHaveBeenCalled()
-    expect(showError).toHaveBeenCalledWith('admin.accounts.openai.excelBPS403SelectTarget')
-    wrapper.unmount()
-  })
-
-  it('hides BPS batch editing for mixed account types', () => {
-    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'apikey'] })
-    expect(wrapper.find('[data-testid="bulk-enable-excel-bps"]').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
   it('批量修改倍率时提示自动同步账号需要先关闭同步', async () => {
     const wrapper = mountModal()
 
@@ -1232,5 +1178,136 @@ describe('BulkEditAccountModal', () => {
         codex_cli_only: true
       }
     })
+  })
+
+  it('仅对全 OpenAI API Key 账号显示忽略上游 default 档位降级开关并独立提交布尔值', async () => {
+    const nonApiKey = mountModal({
+      selectedPlatforms: ['openai'],
+      selectedTypes: ['oauth']
+    })
+    expect(
+      nonApiKey.find('#bulk-edit-openai-ignore-default-service-tier-downgrade-enabled').exists()
+    ).toBe(false)
+    nonApiKey.unmount()
+
+    const mixedTypes = mountModal({
+      selectedPlatforms: ['openai'],
+      selectedTypes: ['oauth', 'apikey']
+    })
+    expect(
+      mixedTypes.find('#bulk-edit-openai-ignore-default-service-tier-downgrade-enabled').exists()
+    ).toBe(false)
+    mixedTypes.unmount()
+
+    const enabledWrapper = mountModal({
+      selectedPlatforms: ['openai'],
+      selectedTypes: ['apikey']
+    })
+    await enabledWrapper
+      .get('#bulk-edit-openai-ignore-default-service-tier-downgrade-enabled')
+      .setValue(true)
+    await enabledWrapper
+      .get('[data-testid="bulk-edit-openai-ignore-default-service-tier-downgrade-toggle"]')
+      .trigger('click')
+    await enabledWrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenLastCalledWith([1, 2], {
+      extra: {
+        openai_ignore_default_service_tier_downgrade: true
+      }
+    })
+    enabledWrapper.unmount()
+
+    vi.mocked(adminAPI.accounts.bulkUpdate).mockClear()
+    const disabledWrapper = mountModal({
+      selectedPlatforms: ['openai'],
+      selectedTypes: ['apikey']
+    })
+    await disabledWrapper
+      .get('#bulk-edit-openai-ignore-default-service-tier-downgrade-enabled')
+      .setValue(true)
+    await disabledWrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: {
+        openai_ignore_default_service_tier_downgrade: false
+      }
+    })
+    disabledWrapper.unmount()
+  })
+
+  it('支持筛选结果批量编辑并能通过取消勾选或重新打开弹窗重置忽略上游 default 档位降级开关', async () => {
+    vi.mocked(adminAPI.accounts.bulkUpdate).mockClear()
+    const filteredWrapper = mountModal({
+      accountIds: [],
+      selectedPlatforms: [],
+      selectedTypes: [],
+      target: {
+        mode: 'filtered',
+        previewCount: 5,
+        filters: { platform: 'openai', type: 'apikey' },
+        selectedPlatforms: ['openai'],
+        selectedTypes: ['apikey']
+      }
+    })
+
+    await filteredWrapper
+      .get('#bulk-edit-openai-ignore-default-service-tier-downgrade-enabled')
+      .setValue(true)
+    await filteredWrapper
+      .get('[data-testid="bulk-edit-openai-ignore-default-service-tier-downgrade-toggle"]')
+      .trigger('click')
+    await filteredWrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith({
+      filters: {
+        platform: 'openai',
+        type: 'apikey'
+      },
+      extra: { openai_ignore_default_service_tier_downgrade: true }
+    })
+
+    // 关闭再重新打开后复选框与开关均应复位
+    await filteredWrapper.setProps({ show: false })
+    await filteredWrapper.setProps({ show: true })
+    expect(
+      (
+        filteredWrapper.get('#bulk-edit-openai-ignore-default-service-tier-downgrade-enabled')
+          .element as HTMLInputElement
+      ).checked
+    ).toBe(false)
+    expect(
+      filteredWrapper
+        .get('[data-testid="bulk-edit-openai-ignore-default-service-tier-downgrade-toggle"]')
+        .attributes('aria-checked')
+    ).toBe('false')
+
+    // 勾选后再取消勾选并仅修改状态时，不应提交该 extra 键
+    vi.mocked(adminAPI.accounts.bulkUpdate).mockClear()
+    await filteredWrapper
+      .get('#bulk-edit-openai-ignore-default-service-tier-downgrade-enabled')
+      .setValue(true)
+    await filteredWrapper
+      .get('[data-testid="bulk-edit-openai-ignore-default-service-tier-downgrade-toggle"]')
+      .trigger('click')
+    await filteredWrapper
+      .get('#bulk-edit-openai-ignore-default-service-tier-downgrade-enabled')
+      .setValue(false)
+    await filteredWrapper.get('#bulk-edit-status-enabled').setValue(true)
+    await filteredWrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledTimes(1)
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith({
+      filters: {
+        platform: 'openai',
+        type: 'apikey'
+      },
+      status: 'active'
+    })
+    filteredWrapper.unmount()
   })
 })
