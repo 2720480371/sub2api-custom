@@ -2082,6 +2082,9 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 	if account.Type == AccountTypeOAuth && bodyLooksLikeSSE {
 		return s.handleSSEToJSON(resp, c, account, body, originalModel, mappedModel)
 	}
+	if account != nil && account.Platform == PlatformOpenAI && forwardOpenAICyberPolicy(c, resp.StatusCode, body) {
+		return nil, errOpenAICyberPolicyForwarded
+	}
 	if IsUpstreamBillingError(resp.StatusCode, body) {
 		return nil, s.nonStreamingJSONBillingError(resp, c, account, body, mappedModel, false)
 	}
@@ -2187,6 +2190,9 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 		parsedUsage := s.parseSSEUsageFromBody(c, bodyText)
 		if !markOpenAICyberPolicyEvent(c, terminalPayload, http.StatusOK, parsedUsage) {
 			MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, terminalPayload, resp.Header.Get("x-request-id"))
+		}
+		if account != nil && account.Platform == PlatformOpenAI && forwardOpenAICyberPolicy(c, resp.StatusCode, terminalPayload) {
+			return nil, errOpenAICyberPolicyForwarded
 		}
 		if account.IsOpenAISIWC() {
 			if status := siwcResponseErrorStatus(terminalPayload); status != 0 {
@@ -2538,6 +2544,9 @@ func sanitizeOpenAIResponseFailedEventForClient(payload []byte, eventType string
 		return payload, false
 	}
 	updated = next
+	if event, changed := downstreamCyberPolicyEvent(updated); changed {
+		return event, true
+	}
 	if billingFailure || clientMessage == OpenAIUpstreamFailureClientMessage {
 		return updated, !bytes.Equal(updated, payload)
 	}

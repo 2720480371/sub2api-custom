@@ -439,6 +439,9 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 			probeBody := s.readUpstreamErrorBody(resp)
 			_ = resp.Body.Close()
 			resp.Body = io.NopCloser(bytes.NewReader(probeBody))
+			if account.Platform == PlatformOpenAI && forwardOpenAICyberPolicy(c, resp.StatusCode, probeBody) {
+				return nil, errOpenAICyberPolicyForwarded
+			}
 			if retryBody, reason, changed, retryErr := normalizeOpenAIResponsesRejectedFieldRetryBody(resp.StatusCode, body, probeBody); retryErr != nil {
 				return nil, fmt.Errorf("normalize passthrough rejected Responses field retry body: %w", retryErr)
 			} else if changed && rejectedFieldRetryState.Allow(retryBody) {
@@ -3065,6 +3068,9 @@ func (s *OpenAIGatewayService) handleNonStreamingResponsePassthrough(
 	} else if account != nil && account.Type == AccountTypeOAuth && bodyLooksLikeSSE {
 		return s.handlePassthroughSSEToJSON(resp, c, account, body, originalModel, mappedModel)
 	}
+	if account != nil && account.Platform == PlatformOpenAI && forwardOpenAICyberPolicy(c, resp.StatusCode, body) {
+		return nil, errOpenAICyberPolicyForwarded
+	}
 	if IsUpstreamBillingError(resp.StatusCode, body) {
 		return nil, s.nonStreamingJSONBillingError(resp, c, account, body, mappedModel, true)
 	}
@@ -3134,6 +3140,9 @@ func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c
 		parsedUsage := s.parseSSEUsageFromBody(c, bodyText)
 		if !markOpenAICyberPolicyEvent(c, terminalPayload, http.StatusOK, parsedUsage) {
 			MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, terminalPayload, resp.Header.Get("x-request-id"))
+		}
+		if account != nil && account.Platform == PlatformOpenAI && forwardOpenAICyberPolicy(c, resp.StatusCode, terminalPayload) {
+			return nil, errOpenAICyberPolicyForwarded
 		}
 		msg := extractOpenAISSEErrorMessage(terminalPayload)
 		if msg == "" {

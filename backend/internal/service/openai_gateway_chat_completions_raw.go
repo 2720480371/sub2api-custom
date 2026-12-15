@@ -242,6 +242,9 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsWithStartTime(
 	// 7. Handle error response with failover
 	if resp.StatusCode >= 400 {
 		respBody, upstreamMsg := s.readOpenAIUpstreamError(resp)
+		if account.Platform == PlatformOpenAI && forwardOpenAICyberPolicy(c, resp.StatusCode, respBody) {
+			return nil, errOpenAICyberPolicyForwarded
+		}
 		if account.Platform == PlatformGrok {
 			kind := "http_error"
 			if s.shouldFailoverGrokUpstreamError(resp.StatusCode, respBody) {
@@ -426,6 +429,9 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 		// Interpret usage/terminal state above using the untouched upstream frame.
 		// Only the copy sent to the client loses provider implementation details.
 		if payload, ok := extractOpenAISSEDataLine(line); ok && isRawChatCompletionsErrorPayload([]byte(payload)) {
+			if account.Platform == PlatformOpenAI && forwardOpenAICyberPolicy(c, resp.StatusCode, []byte(payload)) {
+				return nil, errOpenAICyberPolicyForwarded
+			}
 			s.recordOpenAIStreamUpstreamError(c, account, true, requestID, "http_error", []byte(payload), extractOpenAISSEErrorMessage([]byte(payload)))
 			line = "data: " + string(rawChatCompletionsClientErrorBody([]byte(payload)))
 		}
@@ -631,6 +637,9 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 	observer := upstreamResponseModelObserverFromContext(c)
 	if observer == nil {
 		observer = beginUpstreamResponseModelObservation(c)
+	}
+	if account.Platform == PlatformOpenAI && forwardOpenAICyberPolicy(c, resp.StatusCode, respBody) {
+		return nil, errOpenAICyberPolicyForwarded
 	}
 	observer.ObserveOpenAI(respBody, strings.TrimSpace(gjson.GetBytes(respBody, "type").String()))
 	MarkOpenAIUpstreamSafetyEvent(c, resp.StatusCode, respBody, requestID)
