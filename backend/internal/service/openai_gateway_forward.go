@@ -1236,6 +1236,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				continue
 			}
 			respBody = s.redactAgentIdentitySensitiveBody(ctx, account, respBody)
+			if account.Platform == PlatformOpenAI && forwardOpenAICyberPolicy(c, resp.StatusCode, respBody) {
+				return nil, errOpenAICyberPolicyForwarded
+			}
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 			invalidEncryptedContentError := upstreamCode == "invalid_encrypted_content" ||
 				(upstreamCode == "thinking_signature_invalid" &&

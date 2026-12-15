@@ -2,11 +2,64 @@ package service
 
 import (
 	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
+
+const downstreamCyberPolicyCode = "upstream_cyber_policy"
+
+// A session block is an existing policy decision. Do not count it as a new
+// moderation incident against the API key shared by downstream users.
+func isOpenAICyberSessionBlock(status int, body []byte) bool {
+	if status != http.StatusForbidden {
+		return false
+	}
+	if strings.EqualFold(extractUpstreamErrorCode(body), "session_blocked_by_cyber_policy") {
+		return true
+	}
+	message := extractUpstreamErrorMessage(body)
+	if !gjson.ValidBytes(body) {
+		message = string(body)
+	}
+	message = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(message), "Access forbidden (403):"))
+	return strings.HasPrefix(message, "该会话已被网络安全策略屏蔽") ||
+		strings.HasPrefix(strings.ToLower(message), "this session is blocked by cyber-security policy")
+}
+
+func forwardOpenAICyberPolicy(c *gin.Context, status int, body []byte) bool {
+	if !markOpenAICyberPolicyEvent(c, body, status, nil) && !isOpenAICyberSessionBlock(status, body) {
+		return false
+	}
+	const message = "Request blocked by upstream cyber-security policy"
+	clientError := gin.H{"type": "permission_error", "code": downstreamCyberPolicyCode, "message": message}
+	setOpsUpstreamError(c, status, message, truncateString(string(body), 2048))
+	MarkResponseCommitted(c)
+	if StopOpenAICompactSSEKeepaliveCommitted(c) || c.Writer.Written() {
+		MarkOpsStreamError(c, "permission_error", message, http.StatusForbidden)
+		c.SSEvent("error", gin.H{"type": "error", "error": clientError})
+		c.Writer.Flush()
+		return true
+	}
+	c.Header("Content-Type", "application/json; charset=utf-8")
+	c.JSON(http.StatusForbidden, gin.H{"error": clientError})
+	return true
+}
+
+func downstreamCyberPolicyEvent(payload []byte) ([]byte, bool) {
+	if hit, _, _ := detectOpenAICyberPolicy(payload); !hit {
+		return payload, false
+	}
+	path := "error.code"
+	if gjson.GetBytes(payload, "response.error.code").Exists() {
+		path = "response.error.code"
+	}
+	updated, err := sjson.SetBytes(payload, path, downstreamCyberPolicyCode)
+	return updated, err == nil
+}
 
 // opsCyberPolicyKey 在 gin context 中携带 cyber_policy 命中标记。
 // 由 gateway 服务层在检测到上游 error.code=="cyber_policy" 时设置，

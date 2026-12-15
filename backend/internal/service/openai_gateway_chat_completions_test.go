@@ -1210,7 +1210,7 @@ func TestForwardAsChatCompletions_StreamCyberPolicyNoFailover(t *testing.T) {
 	require.NotNil(t, GetOpsCyberPolicy(c), "cyber mark must be set")
 	respBody := rec.Body.String()
 	require.Contains(t, respBody, `"error"`)
-	require.Contains(t, respBody, `"cyber_policy"`)
+	require.Contains(t, respBody, `"code":"upstream_cyber_policy"`)
 	require.Contains(t, respBody, "data: [DONE]")
 }
 

@@ -2012,6 +2012,9 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 	if account.Type == AccountTypeOAuth && bodyLooksLikeSSE {
 		return s.handleSSEToJSON(resp, c, account, body, originalModel, mappedModel)
 	}
+	if account != nil && account.Platform == PlatformOpenAI && forwardOpenAICyberPolicy(c, resp.StatusCode, body) {
+		return nil, errOpenAICyberPolicyForwarded
+	}
 	if IsUpstreamBillingError(resp.StatusCode, body) {
 		return nil, s.nonStreamingJSONBillingError(resp, c, account, body, mappedModel, false)
 	}
@@ -2110,6 +2113,9 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 	bodyText := string(body)
 	terminalType, terminalPayload, terminalOK := extractOpenAISSETerminalEvent(bodyText)
 	if terminalOK && (terminalType == "response.failed" || terminalType == "error") {
+		if account != nil && account.Platform == PlatformOpenAI && forwardOpenAICyberPolicy(c, resp.StatusCode, terminalPayload) {
+			return nil, errOpenAICyberPolicyForwarded
+		}
 		msg := extractOpenAISSEErrorMessage(terminalPayload)
 		if msg == "" {
 			msg = "Upstream compact response failed"
@@ -2449,6 +2455,9 @@ func sanitizeOpenAIResponseFailedEventForClient(payload []byte, eventType string
 		return payload, false
 	}
 	updated = next
+	if event, changed := downstreamCyberPolicyEvent(updated); changed {
+		return event, true
+	}
 	if billingFailure || clientMessage == OpenAIUpstreamFailureClientMessage {
 		return updated, !bytes.Equal(updated, payload)
 	}
