@@ -445,6 +445,9 @@ func (s *OpenAIGatewayService) ccStreamFailure(
 	requestID := resp.Header.Get("x-request-id")
 	message := st.Err.Error()
 	if len(st.ErrorPayload) > 0 {
+		if account != nil && account.Platform == PlatformOpenAI && forwardOpenAICyberSessionBlock(c, resp.StatusCode, st.ErrorPayload) {
+			return errOpenAICyberPolicyForwarded, false
+		}
 		message = extractOpenAISSEErrorMessage(st.ErrorPayload)
 	}
 	s.recordOpenAIStreamUpstreamError(c, account, false, requestID, "http_error", st.ErrorPayload, message)
@@ -498,6 +501,9 @@ func (s *OpenAIGatewayService) readCCUpstreamJSONResponse(
 	// DeepSeek 完全一致的形态。
 	respBody = applyRawChatCompletionsReasoningCompatResponse(account, upstreamModel, respBody)
 
+	if account != nil && account.Platform == PlatformOpenAI && forwardOpenAICyberSessionBlock(c, resp.StatusCode, respBody) {
+		return nil, OpenAIUsage{}, errOpenAICyberPolicyForwarded
+	}
 	var ccResp apicompat.ChatCompletionsResponse
 	if err := json.Unmarshal(respBody, &ccResp); err != nil {
 		writeError(c, http.StatusBadGateway, "api_error", "Failed to parse upstream response")
