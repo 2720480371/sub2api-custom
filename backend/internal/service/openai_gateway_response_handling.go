@@ -606,6 +606,14 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			}
 			cyberHit := false
 			if eventType == "response.failed" || eventType == "error" {
+				if account != nil && account.Platform == PlatformOpenAI && isOpenAICyberSessionBlock(resp.StatusCode, dataBytes) {
+					if clientOutputStarted {
+						flushPending("Client disconnected before session block")
+					}
+					writeCyberRejection(c, resp.StatusCode, dataBytes, CyberSessionBlockedCode, CyberSessionBlockedMessage)
+					streamEarlyErr = errOpenAICyberPolicyForwarded
+					return
+				}
 				if codexFailureTerminal && eventType == "error" {
 					sawBareError = true
 					bareErrorPayload = append(bareErrorPayload[:0], dataBytes...)
