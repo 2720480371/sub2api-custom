@@ -1067,6 +1067,10 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 		}
 		if strings.TrimSpace(event.Type) == "response.failed" || strings.TrimSpace(event.Type) == "error" {
 			payloadBytes := []byte(payload)
+			if account != nil && account.Platform == PlatformOpenAI && forwardOpenAICyberSessionBlock(c, resp.StatusCode, payloadBytes) {
+				streamNonFailoverErr = errOpenAICyberPolicyForwarded
+				return true
+			}
 			message := extractOpenAISSEErrorMessage(payloadBytes)
 			if hit, code, msg := detectOpenAICyberPolicy(payloadBytes); hit {
 				// cyber_policy 致命且不可重试：不 failover。下发标准 error chunk +

@@ -4996,7 +4996,7 @@ func openAIForwardErrorAlreadyCommunicated(c *gin.Context, writerSizeBeforeForwa
 	// 流式写出 response.failed 事件），不能再让 ensureForwardErrorResponse 追加
 	// fallback —— 否则在已写出的完整响应尾部追加 SSE（responses 端点尾随
 	// response.failed、chat 端点尾随 event:error），污染响应体。Size 已变化证明响应确已写出。
-	if service.GetOpsCyberPolicy(c) != nil {
+	if service.GetOpsCyberPolicy(c) != nil || service.IsOpenAICyberRejectionForwarded(err) {
 		return true
 	}
 
@@ -5285,7 +5285,7 @@ func writeCyberSessionBlockedWSError(ctx context.Context, conn *coderws.Conn) {
 		"type":     "error",
 		"error": gin.H{
 			"type":    "permission_error",
-			"code":    "session_blocked_by_cyber_policy",
+			"code":    service.CyberSessionBlockedCode,
 			"message": cyberSessionBlockedClientMsg,
 		},
 	})
@@ -5371,7 +5371,7 @@ func buildCyberPolicyOpsErrorEntry(meta cyberPolicyOpsErrorMeta, mark *service.C
 }
 
 // 双语单串：网关客户端面向中英用户，且本错误无 i18n 协商通道。
-const cyberSessionBlockedClientMsg = "该会话已被网络安全策略屏蔽，请开启新会话 / This session is blocked by cyber-security policy, please start a new session"
+const cyberSessionBlockedClientMsg = service.CyberSessionBlockedMessage
 
 // buildCyberSessionBlockedOpsEntry builds the ops_error_logs entry for a request
 // rejected locally by the cyber session block (F5a). Distinct error_type from
@@ -5434,7 +5434,7 @@ func writeCyberSessionBlockedResponse(c *gin.Context, format cyberSessionBlockFo
 	if service.StopOpenAICompactSSEKeepaliveCommitted(c) {
 		service.MarkOpsStreamError(c, "permission_error", cyberSessionBlockedClientMsg, http.StatusForbidden)
 		service.MarkResponseCommitted(c)
-		if writeResponsesFailedSSE(c, "permission_error", "", cyberSessionBlockedClientMsg) {
+		if writeResponsesFailedSSE(c, "permission_error", service.CyberSessionBlockedCode, cyberSessionBlockedClientMsg) {
 			return
 		}
 	}
@@ -5444,12 +5444,13 @@ func writeCyberSessionBlockedResponse(c *gin.Context, format cyberSessionBlockFo
 		service.MarkResponseCommitted(c)
 		switch {
 		case format == cyberBlockFormatResponses || inboundIsResponses(c):
-			_ = writeResponsesFailedSSE(c, "permission_error", "session_blocked_by_cyber_policy", cyberSessionBlockedClientMsg)
+			_ = writeResponsesFailedSSE(c, "permission_error", service.CyberSessionBlockedCode, cyberSessionBlockedClientMsg)
 		case format == cyberBlockFormatAnthropic:
 			c.SSEvent("error", gin.H{
 				"type": "error",
 				"error": gin.H{
 					"type":    "permission_error",
+					"code":    service.CyberSessionBlockedCode,
 					"message": cyberSessionBlockedClientMsg,
 				},
 			})
@@ -5459,7 +5460,7 @@ func writeCyberSessionBlockedResponse(c *gin.Context, format cyberSessionBlockFo
 				payload, err := json.Marshal(gin.H{
 					"error": gin.H{
 						"type":    "permission_error",
-						"code":    "session_blocked_by_cyber_policy",
+						"code":    service.CyberSessionBlockedCode,
 						"message": cyberSessionBlockedClientMsg,
 					},
 				})
@@ -5475,12 +5476,13 @@ func writeCyberSessionBlockedResponse(c *gin.Context, format cyberSessionBlockFo
 	case cyberBlockFormatAnthropic:
 		c.JSON(http.StatusForbidden, gin.H{"type": "error", "error": gin.H{
 			"type":    "permission_error",
+			"code":    service.CyberSessionBlockedCode,
 			"message": cyberSessionBlockedClientMsg,
 		}})
 	default: // cyberBlockFormatResponses 与 cyberBlockFormatChat：同构的 OpenAI error envelope
 		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{
 			"type":    "permission_error",
-			"code":    "session_blocked_by_cyber_policy",
+			"code":    service.CyberSessionBlockedCode,
 			"message": cyberSessionBlockedClientMsg,
 		}})
 	}

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"errors"
 	"net/http"
 	"strings"
@@ -10,18 +11,48 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-const downstreamCyberPolicyCode = "upstream_cyber_policy"
+const (
+	downstreamCyberPolicyCode  = "upstream_cyber_policy"
+	CyberSessionBlockedCode    = "session_blocked_by_cyber_policy"
+	CyberSessionBlockedMessage = "该会话已被网络安全策略屏蔽，请开启新会话 / This session is blocked by cyber-security policy, please start a new session"
+)
 
 // A session block is an existing policy decision. Do not count it as a new
 // moderation incident against the API key shared by downstream users.
 func isOpenAICyberSessionBlock(status int, body []byte) bool {
+	// Successful JSON completions also pass through this classifier. Avoid
+	// repeatedly scanning large replies without any error code or 403 status.
+	if status == http.StatusOK && !bytes.Contains(body, []byte(`"code"`)) && !bytes.Contains(body, []byte("403")) {
+		return false
+	}
+	code := openAIStreamFailedEventErrorCode(body)
+	if code == "" {
+		code = strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "code").String()))
+	}
+	if code == CyberSessionBlockedCode {
+		return true
+	}
+	if code == "cyber_policy" {
+		return false
+	}
+	if status == http.StatusOK && bytes.Contains(body, []byte("403")) {
+		for _, path := range openAIStreamErrorStatusPaths {
+			if gjson.GetBytes(body, path).Int() == http.StatusForbidden {
+				status = http.StatusForbidden
+				break
+			}
+		}
+	}
 	if status != http.StatusForbidden {
 		return false
 	}
-	if strings.EqualFold(extractUpstreamErrorCode(body), "session_blocked_by_cyber_policy") {
+	if strings.EqualFold(extractUpstreamErrorCode(body), CyberSessionBlockedCode) {
 		return true
 	}
 	message := extractUpstreamErrorMessage(body)
+	if message == "" {
+		message = gjson.GetBytes(body, "response.error.message").String()
+	}
 	if !gjson.ValidBytes(body) {
 		message = string(body)
 	}
@@ -31,22 +62,50 @@ func isOpenAICyberSessionBlock(status int, body []byte) bool {
 }
 
 func forwardOpenAICyberPolicy(c *gin.Context, status int, body []byte) bool {
-	if !markOpenAICyberPolicyEvent(c, body, status, nil) && !isOpenAICyberSessionBlock(status, body) {
-		return false
-	}
-	const message = "Request blocked by upstream cyber-security policy"
-	clientError := gin.H{"type": "permission_error", "code": downstreamCyberPolicyCode, "message": message}
-	setOpsUpstreamError(c, status, message, truncateString(string(body), 2048))
-	MarkResponseCommitted(c)
-	if StopOpenAICompactSSEKeepaliveCommitted(c) || c.Writer.Written() {
-		MarkOpsStreamError(c, "permission_error", message, http.StatusForbidden)
-		c.SSEvent("error", gin.H{"type": "error", "error": clientError})
-		c.Writer.Flush()
+	if markOpenAICyberPolicyEvent(c, body, status, nil) {
+		writeCyberRejection(c, status, body, downstreamCyberPolicyCode, "Request blocked by upstream cyber-security policy")
 		return true
 	}
-	c.Header("Content-Type", "application/json; charset=utf-8")
-	c.JSON(http.StatusForbidden, gin.H{"error": clientError})
+	return forwardOpenAICyberSessionBlock(c, status, body)
+}
+
+func forwardCompatSessionBlock(c *gin.Context, account *Account, eventType, payload string) bool {
+	return (eventType == "response.failed" || eventType == "error") && account != nil &&
+		account.Platform == PlatformOpenAI && forwardOpenAICyberSessionBlock(c, http.StatusOK, []byte(payload))
+}
+
+func forwardOpenAICyberSessionBlock(c *gin.Context, status int, body []byte) bool {
+	if !isOpenAICyberSessionBlock(status, body) {
+		return false
+	}
+	writeCyberRejection(c, status, body, CyberSessionBlockedCode, CyberSessionBlockedMessage)
 	return true
+}
+
+func writeCyberRejection(c *gin.Context, status int, body []byte, code, message string) {
+	clientError := gin.H{"type": "permission_error", "code": code, "message": message}
+	setOpsUpstreamError(c, status, message, truncateString(string(body), 2048))
+	MarkResponseCommitted(c)
+	path := c.FullPath()
+	if c.Request != nil && c.Request.URL != nil {
+		path = c.Request.URL.Path
+	}
+	if StopOpenAICompactSSEKeepaliveCommitted(c) || c.Writer.Written() {
+		MarkOpsStreamError(c, "permission_error", message, http.StatusForbidden)
+		if code == CyberSessionBlockedCode && strings.HasSuffix(path, "/chat/completions") {
+			_, _ = c.Writer.WriteString(buildChatStreamErrorSSE(code, message) + "data: [DONE]\n\n")
+		} else {
+			c.SSEvent("error", gin.H{"type": "error", "error": clientError})
+		}
+		c.Writer.Flush()
+		return
+	}
+	c.Header("Content-Type", "application/json; charset=utf-8")
+	envelope := gin.H{"error": clientError}
+	if strings.HasSuffix(path, "/messages") {
+		envelope["type"] = "error"
+	}
+	c.JSON(http.StatusForbidden, envelope)
 }
 
 func downstreamCyberPolicyEvent(payload []byte) ([]byte, bool) {
@@ -71,6 +130,10 @@ const opsCyberPolicyKey = "ops_cyber_policy"
 // 据此丢弃 result 并返回该哨兵，使 handler 落入 tokens=0 免费用量行（对齐 /v1/responses），
 // 既不计费、也不 failover、不重复写响应。
 var errOpenAICyberPolicyForwarded = errors.New("openai cyber_policy forwarded to client")
+
+func IsOpenAICyberRejectionForwarded(err error) bool {
+	return errors.Is(err, errOpenAICyberPolicyForwarded)
+}
 
 // CyberPolicyMark 记录一次 cyber_policy（或同口径处置的 claude_safeguard）硬阻断/安全拒答的上游证据。
 type CyberPolicyMark struct {

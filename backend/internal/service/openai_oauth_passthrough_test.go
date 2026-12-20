@@ -1870,6 +1870,9 @@ func TestFireCyberRelayPassthrough(t *testing.T) {
 		{"plain", 403, "This session is blocked by cyber-security policy, please start a new session", false},
 		{"policy", 400, `{"error":{"code":"cyber_policy","message":"blocked"}}`, true},
 		{"stream", 200, compatCyberUpstreamSSE(), true},
+		{"session_stream", 200, strings.ReplaceAll(compatCyberUpstreamSSE(), "cyber_policy", "session_blocked_by_cyber_policy"), false},
+		{"session_after_output", 200, `data: {"type":"response.output_text.delta","delta":"hi"}` + "\n\n" +
+			`data: {"type":"error","error":{"status_code":403,"message":"该会话已被网络安全策略屏蔽，请开启新会话"}}` + "\n\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
@@ -1898,14 +1901,20 @@ func TestFireCyberRelayPassthrough(t *testing.T) {
 			var failover *UpstreamFailoverError
 			require.False(t, errors.As(err, &failover))
 			require.Equal(t, tc.marked, GetOpsCyberPolicy(c) != nil)
-			if tc.status == http.StatusOK {
+			wantCode := "upstream_cyber_policy"
+			if !tc.marked {
+				wantCode = "session_blocked_by_cyber_policy"
+				require.Contains(t, rec.Body.String(), "请开启新会话")
+				require.NotContains(t, rec.Body.String(), "upstream_cyber_policy")
+			}
+			if tc.status == http.StatusOK && (tc.marked || tc.name == "session_after_output") {
 				require.Equal(t, http.StatusOK, rec.Code)
-				require.Contains(t, rec.Body.String(), `"code":"upstream_cyber_policy"`)
+				require.Contains(t, rec.Body.String(), `"code":"`+wantCode+`"`)
 				return
 			}
 			require.Nil(t, result)
 			require.Equal(t, http.StatusForbidden, rec.Code)
-			require.Equal(t, "upstream_cyber_policy", gjson.Get(rec.Body.String(), "error.code").String())
+			require.Equal(t, wantCode, gjson.Get(rec.Body.String(), "error.code").String())
 		})
 	}
 }

@@ -529,6 +529,9 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	// 8. Handle error response with failover
 	if resp.StatusCode >= 400 {
 		respBody, upstreamMsg := s.readOpenAIUpstreamError(resp)
+		if account.Platform == PlatformOpenAI && forwardOpenAICyberSessionBlock(c, resp.StatusCode, respBody) {
+			return nil, errOpenAICyberPolicyForwarded
+		}
 		if !agentIdentityTaskRecoveryWasTried(ctx) && s.isAgentIdentityAccount(ctx, account) && isAgentIdentityTaskInvalidHTTPResponse(resp.StatusCode, respBody) {
 			expectedTaskID := account.GetCredential("task_id")
 			if err := s.recoverAgentIdentityTask(ctx, account, expectedTaskID); err != nil {
@@ -1021,6 +1024,9 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 					outputSlots.Observe([]byte(payload))
 					var event apicompat.ResponsesStreamEvent
 					if err := json.Unmarshal([]byte(payload), &event); err == nil {
+						if forwardCompatSessionBlock(c, account, event.Type, payload) {
+							return nil, usage, acc, prior, errOpenAICyberPolicyForwarded
+						}
 						cacheState.observeImageUsage([]byte(payload))
 						s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
 						acc.ProcessEvent(&event)
@@ -1071,6 +1077,9 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 					zap.String("request_id", requestID),
 				)
 				continue
+			}
+			if forwardCompatSessionBlock(c, account, event.Type, payload) {
+				return nil, usage, acc, prior, errOpenAICyberPolicyForwarded
 			}
 			cacheState.observeImageUsage([]byte(payload))
 			s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
@@ -1255,6 +1264,10 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			// 回写让客户端感知并停止重试（F4），丢弃后续转换输出。
 			if eventType == "response.failed" || isBareErrorEvent {
 				payloadBytes := []byte(payload)
+				if forwardCompatSessionBlock(c, account, eventType, payload) {
+					streamFailoverErr = errOpenAICyberPolicyForwarded
+					return true
+				}
 				if hit, code, msg := detectOpenAICyberPolicy(payloadBytes); hit {
 					MarkOpsCyberPolicy(c, CyberPolicyMark{
 						Code:           code,
