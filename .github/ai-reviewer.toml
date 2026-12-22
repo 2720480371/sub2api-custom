@@ -1,0 +1,33 @@
+# sub2api-custom 专属 Poteto 对抗式审查与确定性护栏配置
+
+[review]
+ignore_patterns = [
+  "frontend/pnpm-lock.yaml",
+]
+custom_instructions = """
+1. 【Go 后端 (Ent ORM + Gin + PostgreSQL + Redis)】重点核查 Ent 事务出错分支是否确保 `tx.Rollback()`、Redis 渠道/密钥缓存失效与数据库写入的一致性，以及高并发代理下的连接池与锁竞争。
+2. 【渠道调度与计费】严查上游失败重试、速率限制回退及 Token 计费倍率换算的边界溢出或除零错误。
+3. 【Vue 3 前端】前端包管理统一使用 `pnpm`，检查异步请求竞态、i18n 多语言键值缺失及 XSS 风险。
+"""
+
+[guardrails]
+narrow_pr_max_lines = 450
+narrow_pr_max_files = 12
+
+[[guardrails.forbidden_patterns]]
+id = "sub2api-ent-ignored-commit"
+glob = "*.go"
+pattern = '_\s*=\s*\w*\.?Commit\('
+severity = "critical"
+category = "bug"
+title = "严禁忽略 Ent / SQL 事务 Commit 返回的 error"
+message = "忽略 Commit 错误将掩盖事务冲突或连接断开导致的写入失败。"
+
+[[guardrails.forbidden_patterns]]
+id = "sub2api-vue-v-html"
+glob = "*.vue"
+pattern = '\bv-html\s*='
+severity = "warning"
+category = "security"
+title = "检测到 `v-html` 原始 HTML 渲染"
+message = "请核实渲染内容来源是否经过严格 HTML 消毒，防止存储型 XSS。"
