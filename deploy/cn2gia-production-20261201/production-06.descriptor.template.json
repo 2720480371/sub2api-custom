@@ -3,7 +3,7 @@
   "kind": "final-production-target",
   "contract_revision": 6,
   "candidate_id": "",
-  "fixed_binary_sha256": "25854d349fa22793ec95e3ea1c0b915dad01742e3ce232e3e36efd1541164722",
+  "fixed_binary_sha256": "4d0b393da1c38de724622853bec7081938e5138c8d99418eb50de4216a3ffbdc",
   "source_inspect_file": "REPLACE_06_PRIVATE_FIRE_FULL_DOCKER_INSPECT",
   "source_inspect_sha256": "",
   "source_runtime_sha256": "bbfb5b85463ed102b21d0e100d0c33a322a1fdbdf9b36803cc9c4c3d750ebd0e",

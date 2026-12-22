@@ -1,5 +1,5 @@
 [Unit]
-Description=Fire Sub2API production (fixed 20d86805 binary)
+Description=Fire Sub2API production (v0.2.26-custom.1, fixed 4d0b393d binary)
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=60
@@ -22,7 +22,7 @@ TimeoutStopSec=infinity
 SendSIGKILL=no
 MemoryHigh=infinity
 MemoryMax=infinity
-TasksMax=infinity
+TasksMax=16384
 LimitNOFILE=8192
 UMask=0077
 NoNewPrivileges=yes
