@@ -2723,9 +2723,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithTiming(
 			}
 			cyberHit := false
 			if eventType == "response.failed" || eventType == "error" {
-				if account != nil && account.Platform == PlatformOpenAI && isOpenAICyberSessionBlock(resp.StatusCode, dataBytes) {
-					stopKeepalive()
-					writeCyberRejection(c, resp.StatusCode, dataBytes, CyberSessionBlockedCode, CyberSessionBlockedMessage)
+				if account != nil && account.Platform == PlatformOpenAI && forwardOpenAICyberSessionBlock(c, resp.StatusCode, dataBytes) {
 					return resultWithUsage(), errOpenAICyberPolicyForwarded
 				}
 				if codexFailureTerminal && eventType == "error" {

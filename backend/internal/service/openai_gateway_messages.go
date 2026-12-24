@@ -1025,7 +1025,7 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 					var event apicompat.ResponsesStreamEvent
 					if err := json.Unmarshal([]byte(payload), &event); err == nil {
 						if forwardCompatSessionBlock(c, account, event.Type, payload) {
-							return nil, usage, acc, prior, errOpenAICyberPolicyForwarded
+							return nil, usage, acc, prior, event.Type, []byte(payload), errOpenAICyberPolicyForwarded
 						}
 						cacheState.observeImageUsage([]byte(payload))
 						s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
@@ -1079,7 +1079,7 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 				continue
 			}
 			if forwardCompatSessionBlock(c, account, event.Type, payload) {
-				return nil, usage, acc, prior, errOpenAICyberPolicyForwarded
+				return nil, usage, acc, prior, event.Type, []byte(payload), errOpenAICyberPolicyForwarded
 			}
 			cacheState.observeImageUsage([]byte(payload))
 			s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)

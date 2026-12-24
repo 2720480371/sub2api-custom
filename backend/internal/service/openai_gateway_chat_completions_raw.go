@@ -399,7 +399,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 		}
 	}
 
-	handleLine := func(line string) {
+	handleLine := func(line string) error {
 		refusalDetector.ObserveSSELine(line)
 		if payload, ok := extractOpenAISSEDataLine(line); ok {
 			trimmedPayload := strings.TrimSpace(payload)
@@ -430,7 +430,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 		// Only the copy sent to the client loses provider implementation details.
 		if payload, ok := extractOpenAISSEDataLine(line); ok && isRawChatCompletionsErrorPayload([]byte(payload)) {
 			if account.Platform == PlatformOpenAI && forwardOpenAICyberPolicy(c, resp.StatusCode, []byte(payload)) {
-				return nil, errOpenAICyberPolicyForwarded
+				return errOpenAICyberPolicyForwarded
 			}
 			s.recordOpenAIStreamUpstreamError(c, account, true, requestID, "http_error", []byte(payload), extractOpenAISSEErrorMessage([]byte(payload)))
 			line = "data: " + string(rawChatCompletionsClientErrorBody([]byte(payload)))
@@ -442,12 +442,15 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 		writeLine(line)
 		// 不逐行 flush：scanner 下次向上游读取前统一 flush（见 flushBeforeUpstreamRead）。
 		flushPending = true
+		return nil
 	}
 
 	var scanErr error
 	if streamInterval <= 0 {
 		for scanner.Scan() {
-			handleLine(scanner.Text())
+			if err := handleLine(scanner.Text()); err != nil {
+				return nil, err
+			}
 		}
 		scanErr = scanner.Err()
 	} else {
@@ -461,7 +464,9 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 				}
 				break
 			}
-			handleLine(line)
+			if err := handleLine(line); err != nil {
+				return nil, err
+			}
 			// 已到达的行处理完、即将等待上游时统一 flush，语义同 flushBeforeUpstreamRead。
 			if len(pump.events) == 0 {
 				flushToClient()
