@@ -12,6 +12,8 @@ const (
 	OpenAIUpstreamTransportResponsesWebsocketV2 OpenAIUpstreamTransport = "responses_websockets_v2"
 	// WS 客户端可以走原生 WSv2 或 HTTP Responses 桥接。要求原生 WSv2 的调用方仍使用上面的独立枚举。
 	OpenAIUpstreamTransportResponsesWebsocketV2Ingress OpenAIUpstreamTransport = "responses_websockets_v2_ingress"
+	// WS ingress explicitly pinned to an HTTP Responses upstream.
+	OpenAIUpstreamTransportResponsesHTTPBridge OpenAIUpstreamTransport = "responses_http_bridge"
 )
 
 // OpenAIWSProtocolDecision 表示协议决策结果。
@@ -121,6 +123,20 @@ func openAIWSHTTPDecision(reason string) OpenAIWSProtocolDecision {
 		Transport: OpenAIUpstreamTransportHTTPSSE,
 		Reason:    reason,
 	}
+}
+
+// A client policy cannot enable a bridge the server has disabled or move a
+// socket-bound SIWC conversation to HTTP. Native accounts may also serve HTTP.
+func (s *OpenAIGatewayService) canBridgeOpenAIWS(account *Account, decision OpenAIWSProtocolDecision) bool {
+	if account.IsOpenAISIWC() {
+		return false
+	}
+	mode, available := s.openAIWSIngressMode(account, decision)
+	if !available || account.Platform == PlatformGrok {
+		return available
+	}
+	return (mode == OpenAIWSIngressModeHTTPBridge || s.openAIWSHTTPBridgeEnabled()) &&
+		account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityResponses)
 }
 
 // openAIWSIngressMode returns the session mode and whether it can be served.

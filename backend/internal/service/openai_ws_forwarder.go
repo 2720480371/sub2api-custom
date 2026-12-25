@@ -47,6 +47,15 @@ const (
 	openAIWSMaxPrevResponseIDDeletePasses        = 8
 )
 
+// ErrOpenAIWSPreviousResponseNotFound asks the client to supply its own full history.
+var ErrOpenAIWSPreviousResponseNotFound = errors.New(openAIWSIngressStagePreviousResponseNotFound)
+
+// ErrOpenAIWSBridgeBeforeDispatch is only returned before writing the first upstream frame.
+var ErrOpenAIWSBridgeBeforeDispatch = errors.New("switch to HTTP bridge before first websocket dispatch")
+
+// OpenAIWSPreviousResponseNotFoundEvent is shared by local and upstream continuation failures.
+const OpenAIWSPreviousResponseNotFoundEvent = `{"event_id":"evt_previous_response_not_found","type":"error","status":400,"error":{"type":"invalid_request_error","code":"previous_response_not_found","message":"Previous response not found; reconnect with full input history."}}`
+
 var openAIWSLogValueReplacer = strings.NewReplacer(
 	"error", "err",
 	"fallback", "fb",
@@ -243,7 +252,9 @@ func (e *OpenAIWSClientCloseError) Reason() string {
 
 // OpenAIWSIngressHooks 定义入站 WS 每个 turn 的生命周期回调。
 type OpenAIWSIngressHooks struct {
-	BridgeHistory *ResponsesWSBridgeHistory
+	RequiredTransport         OpenAIUpstreamTransport
+	AllowBridgeBeforeDispatch bool
+	BridgeHistory             *ResponsesWSBridgeHistory
 	// ClientLifecycleContext is the request context before an ingress lease
 	// adds its independent cancellation signal. Downstream writes bind to it
 	// so shutdown and disconnect cancellation remain direct during lease loss.

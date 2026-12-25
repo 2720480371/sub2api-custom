@@ -2894,9 +2894,15 @@ func (s *OpenAIGatewayService) isOpenAIAccountTransportCompatible(account *Accou
 		return false
 	}
 	decision := s.getOpenAIWSProtocolResolver().Resolve(account)
+	if requiredTransport == OpenAIUpstreamTransportResponsesHTTPBridge {
+		return s.canBridgeOpenAIWS(account, decision)
+	}
 	if requiredTransport == OpenAIUpstreamTransportResponsesWebsocketV2Ingress {
 		_, available := s.openAIWSIngressMode(account, decision)
 		return available
+	}
+	if requiredTransport == OpenAIUpstreamTransportResponsesWebsocketV2 && s.openAIWSRequiresPluginBridge(account) {
+		return false
 	}
 	return decision.Transport == requiredTransport
 }

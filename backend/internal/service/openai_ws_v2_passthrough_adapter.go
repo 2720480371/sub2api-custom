@@ -692,6 +692,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	// The same request context survives scheduler failover attempts. Clear any
 	// reverse mapping installed by the prior account before processing frames.
 	setCodexToolNameReverse(c, nil)
+	nativeOnly := hooks != nil && hooks.RequiredTransport == OpenAIUpstreamTransportResponsesWebsocketV2
 	if s == nil {
 		return errors.New("service is nil")
 	}
@@ -945,6 +946,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			return NewOpenAIWSClientCloseError(coderws.StatusMessageTooBig, err.Error(), err)
 		}
 		if err != nil {
+			if nativeOnly && errors.Is(err, errSIWCContinuation) {
+				return ErrOpenAIWSPreviousResponseNotFound
+			}
 			return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, errSIWCContinuation.Error(), err)
 		}
 		if siwcLease != nil {
@@ -1004,6 +1008,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			return NewOpenAIWSClientCloseError(coderws.StatusTryAgainLater, "Rate limit exceeded", err)
 		}
 		s.handleOpenAIWSDialTransientFailure(ctx, account, capturedSessionModel, dialErr)
+		if hooks != nil && hooks.AllowBridgeBeforeDispatch && canBridgeOpenAIWSDialFailure(ctx, dialErr) {
+			return ErrOpenAIWSBridgeBeforeDispatch
+		}
 		if statusCode == http.StatusTooManyRequests {
 			s.persistOpenAIWSRateLimitSignal(ctx, account, handshakeHeaders, nil, "rate_limit_exceeded", "rate_limit_error", strings.TrimSpace(err.Error()), capturedSessionModel)
 			return s.newOpenAIWSRateLimitFailoverError(account, handshakeHeaders, nil, err.Error())
@@ -1516,6 +1523,10 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				}
 				switch eventType {
 				case "error", "response.failed":
+					if nativeOnly && isOpenAIWSPreviousResponseFailure(payload) {
+						// Let the relay account for the frame before rewriting it for the client.
+						return nil
+					}
 					if markOpenAIWSV2PassthroughCyberPolicy(c, payload) {
 						return nil
 					}
@@ -1597,6 +1608,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				clientWriteUpstreamPayload = original
 				eventType, responseID, _ := parseOpenAIWSEventEnvelope(payload)
 				if eventType == "error" || eventType == "response.failed" {
+					if nativeOnly && isOpenAIWSPreviousResponseFailure(payload) {
+						return []byte(OpenAIWSPreviousResponseNotFoundEvent)
+					}
 					payload, _ = sanitizeOpenAIResponseFailedEventForClient(payload, eventType, wroteDownstream, ctx)
 				}
 				if msgType == coderws.MessageText && openAIWSMessageShouldParseUsage(eventType, payload) {
@@ -1726,7 +1740,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			"websocket_first_semantic_output",
 			handshakeHeaders,
 		)
-		if turnCount == 0 && !relayExit.WroteDownstream {
+		if !nativeOnly && turnCount == 0 && !relayExit.WroteDownstream {
 			relayErr = failoverErr
 		} else {
 			// The handler only retains the initial response.create across
