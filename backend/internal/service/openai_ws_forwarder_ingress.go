@@ -690,7 +690,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 
 	if useHTTPBridge {
 		if bridgeOnly {
-			ctx = context.WithValue(ctx, openAIWSBridgeNoReplayKey{}, true)
+			ctx = WithOpenAIWSBridgeNoReplay(ctx)
 		}
 		bridgeThreshold, bridgeThresholdSource := s.openAIWSHTTPBridgeThreshold(account)
 		logOpenAIWSModeInfo(

@@ -183,6 +183,15 @@ func TestOpenAIForwardRetriesConnectionResetOnlyOnce(t *testing.T) {
 	require.Len(t, upstream.requests, 2, "a second reset must not start a third attempt")
 }
 
+func TestWSBridgeDoesNotReplayAfterConnectionReset(t *testing.T) {
+	upstream := &openAIResetRetryUpstream{errors: []error{syscall.ECONNRESET}}
+	c, _, body, svc := newOpenAIResetRetryForward(t, upstream, WithOpenAIWSBridgeNoReplay(context.Background()))
+	_, err := svc.Forward(c.Request.Context(), c, newOpenAIResetRetryAccount(), body)
+	require.Error(t, err)
+	require.Len(t, upstream.requests, 1)
+	require.True(t, OpenAIWSBridgeNoReplay(upstream.requests[0].Context()))
+}
+
 // 已经向客户端写出字节后再重置：SSE 无法续传，不得重放（回归）。
 func TestOpenAIForwardDoesNotRetryConnectionResetAfterClientOutput(t *testing.T) {
 	gin.SetMode(gin.TestMode)

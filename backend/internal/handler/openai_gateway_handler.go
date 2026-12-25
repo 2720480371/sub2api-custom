@@ -499,6 +499,10 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	compactStartedAt := time.Now()
 	defer h.logOpenAIRemoteCompactOutcome(c, compactStartedAt)
 	setOpenAIClientTransportHTTP(c)
+	if isBareOpenAIResponsesPath(c) && c.Request.Method == http.MethodPost && c.GetHeader("X-WS-Bridge-No-Replay") == "1" {
+		c.Request = c.Request.WithContext(service.WithOpenAIWSBridgeNoReplay(c.Request.Context()))
+		c.Request.Header.Del("X-WS-Bridge-No-Replay")
+	}
 
 	requestStart := time.Now()
 
@@ -824,7 +828,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	// 仅对 OpenAI 平台生效：Grok 生图走独立的 forwardGrokResponses 路径，不应被过滤。
 	// 复用前置权限与并发阶段在未修改 body 上确认的显式生图意图，避免大 tools 请求重复扫描。
 	// 该判断已排除 Codex 被动 image_gen namespace，避免 CC-only 账号被误过滤（#4476）。
-	needsResponses := nativeV2 || legacyCompact
+	needsResponses := nativeV2 || legacyCompact || service.OpenAIWSBridgeNoReplay(c.Request.Context())
 	requiredCapability := openAIResponsesRequiredCapabilityForRequest(imageIntent, needsResponses, requestPlatform)
 	requiredTransport := service.OpenAIUpstreamTransportAny
 	if videoRead {
@@ -863,7 +867,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		// Streaming Forward intentionally detaches the upstream request so usage can
 		// be drained after a disconnect. Re-check the client context before every
 		// account attempt so a canceled request never starts a failover replay.
-		if !openAIRequestAllowsFailoverReplay(c) {
+		if failoverClientGone(c) {
 			return
 		}
 		// Select account supporting the requested model
@@ -1304,7 +1308,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					if failoverErr.ShouldReportAccountScheduleFailure() {
 						h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, forwardModel, requireCompact, nil), false, nil, err)
 					}
-					if !failoverErr.ShouldRetryNextAccount() {
+					if !openAIRequestAllowsFailoverReplay(c) || !failoverErr.ShouldRetryNextAccount() {
 						h.handleFailoverExhausted(c, failoverErr, streamStarted)
 						return
 					}
@@ -5113,7 +5117,7 @@ func openAIRequestAllowsFailoverReplay(c *gin.Context) bool {
 	if c == nil || c.Request == nil {
 		return false
 	}
-	return !failoverClientGone(c)
+	return !service.OpenAIWSBridgeNoReplay(c.Request.Context()) && !failoverClientGone(c)
 }
 
 func openAIFirstOutputFailoverExhausted(failoverErr *service.UpstreamFailoverError, switchCount *int, requestCtx ...context.Context) bool {

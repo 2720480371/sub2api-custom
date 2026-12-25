@@ -17,6 +17,15 @@ func DoWithConfiguredUpstreamRetry(req *http.Request, send func(*http.Request) (
 	if req == nil {
 		return send(req)
 	}
+	if req.Method == http.MethodPost && OpenAIWSBridgeNoReplay(req.Context()) {
+		// The caller owns the logical turn. Disable configured retries and
+		// net/http replay on a reused connection, including idempotency hints.
+		once := req.Clone(req.Context())
+		once.GetBody = nil
+		once.Header.Del("Idempotency-Key")
+		once.Header.Del("X-Idempotency-Key")
+		return send(once)
+	}
 	state := upstreamErrorRetryFromContext(req.Context())
 	// Only replay POST inference requests with a reproducible body. Do not buffer
 	// uploaded bodies or replay mutation endpoints using PATCH/DELETE.

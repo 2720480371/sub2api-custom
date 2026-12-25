@@ -1493,6 +1493,164 @@ func TestOpenAIResponsesWebSocket_ContentModerationBlocksFirstFrame(t *testing.T
 	require.Equal(t, "bad prompt", logs[0].InputExcerpt)
 }
 
+func TestOpenAIResponsesWebSocket_TransportPolicy(t *testing.T) {
+	const first = `{"type":"response.create","model":"gpt-5.4","store":false,"input":[{"role":"user","content":"start"}]}`
+	const continuation = `{"type":"response.create","model":"gpt-5.4","store":false,"previous_response_id":"resp_seed","input":[{"role":"user","content":"next"}]}`
+	const toolDelta = `{"type":"response.create","model":"gpt-5.4","input":[{"type":"function_call_output","call_id":"call_1","output":"done"}]}`
+	const completed = `{"type":"response.completed","response":{"id":"resp_seed","model":"gpt-5.4","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"reply"}]}],"usage":{"input_tokens":2,"output_tokens":1}}}`
+	const missing = `{"type":"error","error":{"code":"previous_response_not_found","type":"invalid_request_error","message":"Previous response not found"}}`
+	type policyCase struct {
+		name, policy, mode                   string
+		legacy                               bool
+		threshold                            int64
+		status                               int
+		rejection, payload                   string
+		disconnect, expireParent, httpReject bool
+		wantDials, wantFrames, wantPosts     int32
+		wantMissing, wantClose               bool
+	}
+	cases := []policyCase{
+		{name: "prefer native", policy: "prefer", wantDials: 1, wantFrames: 1},
+		{name: "required ignores size", policy: "required", threshold: 1, wantDials: 1, wantFrames: 1},
+		{name: "legacy requires native", legacy: true, status: 503, wantDials: 1, wantClose: true},
+		{name: "forced bridge", policy: "bridge", wantPosts: 1},
+		{name: "no native account", policy: "prefer", mode: service.OpenAIWSIngressModeOff, wantPosts: 1},
+		{name: "large first frame", policy: "prefer", threshold: 1, wantPosts: 1},
+		{name: "required no downgrade", policy: "required", status: 503, wantDials: 1, wantClose: true},
+		{name: "unknown parent", policy: "prefer", payload: continuation, wantMissing: true},
+		{name: "tool delta cannot move", policy: "prefer", payload: toolDelta, status: 503, wantDials: 1, wantClose: true},
+		{name: "bridge rejects incomplete tools", policy: "bridge", payload: toolDelta, wantMissing: true},
+		{name: "bridge rejects external parent", policy: "bridge", payload: continuation, wantMissing: true},
+		{name: "bridge rejection not replayed", policy: "prefer", threshold: 1, httpReject: true, wantPosts: 1, wantClose: true},
+	}
+	for _, mode := range []string{service.OpenAIWSIngressModeCtxPool, service.OpenAIWSIngressModePassthrough} {
+		cases = append(cases,
+			policyCase{name: mode + " dial fallback", mode: mode, policy: "prefer", status: 503, wantDials: 1, wantPosts: 1},
+			policyCase{name: mode + " disconnect after dispatch", mode: mode, policy: "prefer", disconnect: true, wantDials: 1, wantFrames: 1, wantClose: true},
+			policyCase{name: mode + " expired parent", mode: mode, policy: "prefer", expireParent: true, wantDials: 1, wantFrames: 2, wantMissing: true},
+			policyCase{name: mode + " policy wrapped in 502", mode: mode, policy: "prefer", status: 502, rejection: "policy denied", wantDials: 1, wantClose: true},
+		)
+		for _, status := range []int{401, 402, 403, 429} {
+			cases = append(cases, policyCase{name: fmt.Sprintf("%s rejected %d", mode, status), mode: mode, policy: "prefer", status: status, wantDials: 1, wantClose: true})
+		}
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var dials, frames, posts atomic.Int32
+			upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/v1/responses", r.URL.Path)
+				if r.Method == http.MethodPost {
+					posts.Add(1)
+					body, err := io.ReadAll(r.Body)
+					assert.NoError(t, err)
+					assert.True(t, gjson.GetBytes(body, "stream").Bool())
+					assert.Equal(t, "start", gjson.GetBytes(body, "input.0.content").String())
+					if tc.httpReject {
+						http.Error(w, `{"error":{"code":"rate_limit_exceeded"}}`, http.StatusTooManyRequests)
+						return
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = fmt.Fprintf(w, "data: %s\n\n", completed)
+					return
+				}
+				dials.Add(1)
+				if tc.status != 0 {
+					http.Error(w, tc.rejection, tc.status)
+					return
+				}
+				conn, err := coderws.Accept(w, r, nil)
+				if !assert.NoError(t, err) {
+					return
+				}
+				defer conn.CloseNow()
+				ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+				defer cancel()
+				for {
+					_, body, err := conn.Read(ctx)
+					if err != nil {
+						return
+					}
+					n := frames.Add(1)
+					if tc.disconnect || n > tc.wantFrames {
+						return
+					}
+					response := completed
+					if tc.expireParent && n == 2 {
+						assert.Equal(t, "resp_seed", gjson.GetBytes(body, "previous_response_id").String())
+						response = missing
+					}
+					if !assert.NoError(t, conn.Write(ctx, coderws.MessageText, []byte(response))) || n == tc.wantFrames {
+						return
+					}
+				}
+			})
+			client := func(url string) {
+				ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+				defer cancel()
+				headers := http.Header{}
+				expected := tc.policy
+				if tc.legacy {
+					headers.Set("X-Require-Native-WS", "1")
+					expected = "required"
+				} else {
+					headers.Set("X-WS-Transport-Policy", tc.policy)
+				}
+				conn, resp, err := coderws.Dial(ctx, url, &coderws.DialOptions{HTTPHeader: headers})
+				require.NoError(t, err)
+				defer conn.CloseNow()
+				require.Equal(t, http.StatusSwitchingProtocols, resp.StatusCode)
+				require.Equal(t, expected, resp.Header.Get("X-WS-Transport-Policy"))
+				if tc.legacy {
+					require.Equal(t, "1", resp.Header.Get("X-Require-Native-WS"))
+				}
+				send := func(payload string) ([]byte, error) {
+					require.NoError(t, conn.Write(ctx, coderws.MessageText, []byte(payload)))
+					_, event, err := conn.Read(ctx)
+					return event, err
+				}
+				payload := tc.payload
+				if payload == "" {
+					payload = first
+				}
+				event, err := send(payload)
+				if tc.expireParent {
+					require.NoError(t, err)
+					require.Equal(t, "resp_seed", gjson.GetBytes(event, "response.id").String())
+					event, err = send(continuation)
+				}
+				if tc.wantClose {
+					if err != nil {
+						require.NotEqual(t, coderws.StatusCode(-1), coderws.CloseStatus(err), "%v", err)
+					} else {
+						require.Equal(t, "error", gjson.GetBytes(event, "type").String())
+					}
+					return
+				}
+				require.NoError(t, err)
+				if tc.wantMissing {
+					require.Equal(t, "previous_response_not_found", gjson.GetBytes(event, "error.code").String())
+				} else {
+					require.Equal(t, "response.completed", gjson.GetBytes(event, "type").String())
+					require.Equal(t, "resp_seed", gjson.GetBytes(event, "response.id").String())
+				}
+			}
+			fixture := openAIResponsesWSUsageLogCase{
+				ingressMode:          tc.mode,
+				transportUpstream:    upstream,
+				transportClient:      client,
+				bridgeThresholdBytes: tc.threshold,
+			}
+			if tc.expireParent {
+				fixture.secondPayload = continuation
+			}
+			runOpenAIResponsesWebSocketUsageLogCase(t, fixture)
+			require.Equal(t, tc.wantDials, dials.Load(), "upstream handshakes")
+			require.Equal(t, tc.wantFrames, frames.Load(), "upstream WS dispatches")
+			require.Equal(t, tc.wantPosts, posts.Load(), "upstream HTTP dispatches")
+		})
+	}
+}
+
 func TestOpenAIResponsesWebSocket_AutoBridgeHTTPOnlyUpstream(t *testing.T) {
 	got := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
 		ingressMode:   service.OpenAIWSIngressModeOff,
@@ -2265,6 +2423,9 @@ func TestOpenAIWSNativeCompactionPreservedAcrossFailover(t *testing.T) {
 }
 
 type openAIResponsesWSUsageLogCase struct {
+	transportUpstream       http.Handler
+	transportClient         func(string)
+	bridgeThresholdBytes    int64
 	accountChannelTag       *atomic.Pointer[int64]
 	admitPerformanceRequest func(context.Context, int64) (bool, error)
 	configureBilling        func(*config.Config) *service.BillingCacheService
@@ -3341,6 +3502,10 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 	autoBridge := tc.ingressMode == service.OpenAIWSIngressModeOff
 	var httpTurns atomic.Int32
 	upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if tc.transportUpstream != nil {
+			tc.transportUpstream.ServeHTTP(w, r)
+			return
+		}
 		if tc.accountPlatform == service.PlatformGrok || autoBridge {
 			payload, err := io.ReadAll(r.Body)
 			if err != nil {
@@ -3448,7 +3613,8 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 	cfg.Gateway.OpenAIWS.APIKeyEnabled = true
 	cfg.Gateway.OpenAIWS.ResponsesWebsocketsV2 = true
 	cfg.Gateway.OpenAIWS.ModeRouterV2Enabled = !autoBridge
-	cfg.Gateway.OpenAIWS.HTTPBridgeEnabled = autoBridge
+	cfg.Gateway.OpenAIWS.HTTPBridgeEnabled = autoBridge || tc.transportUpstream != nil
+	cfg.Gateway.OpenAIWS.HTTPBridgeThresholdBytes = tc.bridgeThresholdBytes
 	cfg.Gateway.OpenAIWS.DialTimeoutSeconds = 3
 	cfg.Gateway.OpenAIWS.ReadTimeoutSeconds = 3
 	cfg.Gateway.OpenAIWS.WriteTimeoutSeconds = 3
@@ -3568,9 +3734,22 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 		}
 		c.Next()
 	})
-	router.GET("/openai/v1/responses", h.ResponsesWebSocket)
+	handlerDone := make(chan struct{})
+	router.GET("/openai/v1/responses", func(c *gin.Context) {
+		defer close(handlerDone)
+		h.ResponsesWebSocket(c)
+	})
 	handlerServer := httptest.NewServer(router)
 	defer handlerServer.Close()
+	if tc.transportClient != nil {
+		tc.transportClient("ws" + strings.TrimPrefix(handlerServer.URL, "http") + "/openai/v1/responses")
+		select {
+		case <-handlerDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("transport handler did not release the connection")
+		}
+		return openAIResponsesWSUsageLogResult{}
+	}
 
 	headers := http.Header{}
 	if tc.userAgent != nil {

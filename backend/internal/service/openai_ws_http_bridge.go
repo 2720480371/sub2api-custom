@@ -478,6 +478,16 @@ func buildOpenAIWSHTTPBridgeFailedEvent(responseID, model string, createdAt int6
 
 type openAIWSBridgeNoReplayKey struct{}
 
+// WithOpenAIWSBridgeNoReplay applies the same single-dispatch contract to a
+// local bridge turn and to a POST bridged by a downstream WebSocket gateway.
+func WithOpenAIWSBridgeNoReplay(ctx context.Context) context.Context {
+	return context.WithValue(WithHTTPUpstreamRedirectsDisabled(ctx), openAIWSBridgeNoReplayKey{}, true)
+}
+
+func OpenAIWSBridgeNoReplay(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(openAIWSBridgeNoReplayKey{}) == true
+}
+
 func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	ctx context.Context,
 	c *gin.Context,
@@ -639,7 +649,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	}
 
 	turnStart := time.Now()
-	noReplay, _ := ctx.Value(openAIWSBridgeNoReplayKey{}).(bool)
+	noReplay := OpenAIWSBridgeNoReplay(ctx)
 	rejectedFieldRetryState := newOpenAIResponsesRejectedFieldRetryState(body)
 	var resp *http.Response
 	var wire openAITextWireBody

@@ -179,6 +179,20 @@ func TestOpenAIGatewayHandlerResponses_FailoverAbortsWhenClientDisconnected(t *t
 	require.Equal(t, 520, events[0].UpstreamStatusCode)
 }
 
+func TestWSBridgePOSTDispatchesOnceOnRetryableFailure(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	upstream := &openAIResponsesFailoverCancelUpstream{}
+	handler := newOpenAIResponsesFailoverTestHandler(t, upstream)
+	c, rec := newOpenAIResponsesFailoverTestContext(t, nil)
+	c.Request.Header.Set("X-WS-Bridge-No-Replay", "1")
+
+	handler.Responses(c)
+
+	require.Equal(t, []int64{1}, upstream.calls())
+	require.Equal(t, http.StatusBadGateway, rec.Code)
+	require.Equal(t, "upstream_error", gjson.GetBytes(rec.Body.Bytes(), "error.type").String())
+}
+
 // TestOpenAIGatewayHandlerResponses_FailoverContinuesForConnectedClient 回归
 // 守卫：客户端在线时 failover 行为不变——切换到账号 2，两个账号都 520 后按
 // 耗尽返回 502。
