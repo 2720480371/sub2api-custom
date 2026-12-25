@@ -499,6 +499,10 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	compactStartedAt := time.Now()
 	defer h.logOpenAIRemoteCompactOutcome(c, compactStartedAt)
 	setOpenAIClientTransportHTTP(c)
+	if isBareOpenAIResponsesPath(c) && c.Request.Method == http.MethodPost && c.GetHeader("X-WS-Bridge-No-Replay") == "1" {
+		c.Request = c.Request.WithContext(service.WithOpenAIWSBridgeNoReplay(c.Request.Context()))
+		c.Request.Header.Del("X-WS-Bridge-No-Replay")
+	}
 
 	requestStart := time.Now()
 
@@ -824,7 +828,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	// 仅对 OpenAI 平台生效：Grok 生图走独立的 forwardGrokResponses 路径，不应被过滤。
 	// 复用前置权限与并发阶段在未修改 body 上确认的显式生图意图，避免大 tools 请求重复扫描。
 	// 该判断已排除 Codex 被动 image_gen namespace，避免 CC-only 账号被误过滤（#4476）。
-	needsResponses := nativeV2 || legacyCompact
+	needsResponses := nativeV2 || legacyCompact || service.OpenAIWSBridgeNoReplay(c.Request.Context())
 	requiredCapability := openAIResponsesRequiredCapabilityForRequest(imageIntent, needsResponses, requestPlatform)
 	requiredTransport := service.OpenAIUpstreamTransportAny
 	if videoRead {
@@ -863,7 +867,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		// Streaming Forward intentionally detaches the upstream request so usage can
 		// be drained after a disconnect. Re-check the client context before every
 		// account attempt so a canceled request never starts a failover replay.
-		if !openAIRequestAllowsFailoverReplay(c) {
+		if failoverClientGone(c) {
 			return
 		}
 		// Select account supporting the requested model
@@ -1304,7 +1308,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					if failoverErr.ShouldReportAccountScheduleFailure() {
 						h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, forwardModel, requireCompact, nil), false, nil, err)
 					}
-					if !failoverErr.ShouldRetryNextAccount() {
+					if !openAIRequestAllowsFailoverReplay(c) || !failoverErr.ShouldRetryNextAccount() {
 						h.handleFailoverExhausted(c, failoverErr, streamStarted)
 						return
 					}
@@ -3211,6 +3215,25 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 
 	clientReadLimit := service.ResolveOpenAIWSClientReadLimitBytes(h.cfg)
 	service.SetOpenAIWSClientMaxMessageBytesHeader(c.Writer.Header(), clientReadLimit)
+	// Acknowledge the policy before the client sends its first response.create.
+	const nativeWSHeader = "X-Require-Native-WS"
+	const policyHeader = "X-WS-Transport-Policy"
+	policy := strings.ToLower(strings.TrimSpace(c.GetHeader(policyHeader)))
+	switch policy {
+	case "", "prefer", "required", "bridge":
+	default:
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "unsupported WebSocket transport policy")
+		return
+	}
+	if c.GetHeader(nativeWSHeader) == "1" {
+		policy = "required"
+	}
+	if policy == "required" {
+		c.Header(nativeWSHeader, "1")
+	}
+	if policy != "" {
+		c.Header(policyHeader, policy)
+	}
 	wsConn, err := coderws.Accept(c.Writer, c.Request, &coderws.AcceptOptions{
 		CompressionMode: coderws.CompressionContextTakeover,
 	})
@@ -3364,6 +3387,16 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	}
 	firstMessageToolCoverage := service.AnalyzeToolCallOutputContextCoverageBytes(firstMessage)
 	previousResponseCanMove := !firstMessageToolCoverage.HasFunctionCallOutput || firstMessageToolCoverage.ContextCoversAllCallIDs
+	// A reference alone is not a self-contained tool transcript on a new transport.
+	selfContained := (policy == "prefer" || policy == "bridge") && previousResponseID == "" && previousResponseCanMove &&
+		gjson.GetBytes(firstMessage, "conversation").Type == gjson.Null &&
+		!gjson.GetBytes(firstMessage, `input.#(type=="item_reference")`).Exists() &&
+		gjson.GetBytes(firstMessage, "input.type").String() != "item_reference"
+	if policy == "bridge" && !selfContained {
+		writePreviousResponseNotFoundWSError(ctx, wsConn)
+		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "previous_response_not_found")
+		return
+	}
 	reqLog = reqLog.With(
 		zap.Bool("ws_ingress", true),
 		zap.String("session_initial_model", reqModel),
@@ -3501,8 +3534,19 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	subscription, _ := middleware2.GetSubscriptionFromContext(c)
 	requestPlatform := openAICompatibleRequestPlatform(ctx, apiKey)
 	requiredTransport := service.OpenAIUpstreamTransportResponsesWebsocketV2Ingress
-	if requestPlatform == service.PlatformGrok {
+	switch {
+	case policy == "required" || policy == "prefer":
+		requiredTransport = service.OpenAIUpstreamTransportResponsesWebsocketV2
+	case policy == "bridge":
+		requiredTransport = service.OpenAIUpstreamTransportResponsesHTTPBridge
+	case requestPlatform == service.PlatformGrok:
 		requiredTransport = service.OpenAIUpstreamTransportHTTPSSE
+	}
+	canFallBackToBridge := policy == "prefer" && selfContained
+	selectBridge := func(reason string) {
+		canFallBackToBridge = false
+		requiredTransport = service.OpenAIUpstreamTransportResponsesHTTPBridge
+		reqLog.Info("openai.websocket_bridge_selected", zap.String("reason", reason))
 	}
 	if err := h.billingCacheService.CheckBillingEligibility(ctx, apiKey.User, apiKey, apiKey.Group, subscription, service.QuotaPlatform(c.Request.Context(), apiKey)); err != nil {
 		reqLog.Info("openai.websocket_billing_eligibility_check_failed", zap.Error(err))
@@ -3654,6 +3698,18 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		if recovery.stopAfterSelection(selection) {
 			return
 		}
+		noAccount := errors.Is(err, service.ErrNoAvailableAccounts) || (err == nil && (selection == nil || selection.Account == nil))
+		if canFallBackToBridge && noAccount {
+			releaseCompositePoolSelection(selection)
+			selectBridge("no_native_account")
+			continue
+		}
+		if noAccount && (policy == "prefer" || policy == "required") && (previousResponseID != "" || !previousResponseCanMove) {
+			releaseCompositePoolSelection(selection)
+			writePreviousResponseNotFoundWSError(ctx, wsConn)
+			closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "previous_response_not_found")
+			return
+		}
 		if firstSelection {
 			firstSelection = false
 			if err == nil && previousResponseID == "" && !imageIntent && !service.IsResponseCommitted(c) {
@@ -3741,6 +3797,12 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		accountReleaseFunc := selection.ReleaseFunc
 		if !selection.Acquired {
 			if selection.WaitPlan == nil {
+				if canFallBackToBridge {
+					releaseCompositePoolSelection(selection)
+					failedAccountIDs[account.ID] = struct{}{}
+					selectBridge("native_account_busy")
+					continue
+				}
 				closeOpenAIClientWS(wsConn, coderws.StatusTryAgainLater, "account is busy, please retry later")
 				return
 			}
@@ -3757,6 +3819,11 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				return
 			}
 			if !fastAcquired {
+				if canFallBackToBridge {
+					failedAccountIDs[account.ID] = struct{}{}
+					selectBridge("native_account_busy")
+					continue
+				}
 				closeOpenAIClientWS(wsConn, coderws.StatusTryAgainLater, "account is busy, please retry later")
 				return
 			}
@@ -3889,6 +3956,8 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			boundSubscription = sub
 		}
 		hooks := &service.OpenAIWSIngressHooks{
+			AllowBridgeBeforeDispatch:   canFallBackToBridge,
+			RequiredTransport:           requiredTransport,
 			ClientLifecycleContext:      clientLifecycleCtx,
 			InitialRequestModel:         reqModel,
 			InitialTurnStartedAt:        firstTurnStartedAt,
@@ -4200,9 +4269,13 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 
 		// WebSocket 首包可能很大，hash 必须在 hooks 外算成字符串，避免 AfterTurn 闭包保活请求体。
 		requestPayloadHash = service.HashUsageRequestPayload(wsFirstMessage)
-		if preemptCtx, cleanupPreempt, armed := h.gatewayService.BeginOpenAIWSIngressSessionPreemptionWithClient(wsAttemptCtx, c, account, wsFirstMessage, wsConn); armed {
-			wsAttemptCtx = preemptCtx
-			defer cleanupPreempt()
+		var endPreemption func()
+		if requiredTransport != service.OpenAIUpstreamTransportResponsesHTTPBridge {
+			if preemptCtx, cleanupPreempt, armed := h.gatewayService.BeginOpenAIWSIngressSessionPreemptionWithClient(wsAttemptCtx, c, account, wsFirstMessage, wsConn); armed {
+				wsAttemptCtx = preemptCtx
+				endPreemption = sync.OnceFunc(cleanupPreempt)
+				defer endPreemption()
+			}
 		}
 
 		for {
@@ -4228,6 +4301,19 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				reqLog.Info("openai.websocket_ingress_closed", zap.Int64("account_id", account.ID))
 				return
 			}
+			if errors.Is(err, service.ErrOpenAIWSPreviousResponseNotFound) {
+				writePreviousResponseNotFoundWSError(ctx, wsConn)
+				closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "previous_response_not_found")
+				return
+			}
+			if canFallBackToBridge && errors.Is(err, service.ErrOpenAIWSBridgeBeforeDispatch) {
+				if endPreemption != nil {
+					endPreemption()
+				}
+				releaseAccountSlot()
+				selectBridge("native_unavailable_before_dispatch")
+				break
+			}
 			if service.IsOpenAIWSSessionPreemptedError(err) {
 				// 关闭帧已由抢占登记在取消前发给本连接，这里只记录并释放。
 				reqLog.Info("openai.websocket_ingress_preempted", zap.Int64("account_id", account.ID))
@@ -4235,6 +4321,11 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			}
 			var failoverErr *service.UpstreamFailoverError
 			if errors.As(err, &failoverErr) {
+				if policy != "" {
+					// After dispatch even a silent upstream may have accepted the turn.
+					closeOpenAIWSFailoverExhausted(c, wsConn, failoverErr)
+					return
+				}
 				retryPayload, retryCurrentTurn := service.OpenAIWSCurrentTurnRetryPayload(err)
 				nextAttemptMessage, retrySafe := openAIWSNextAttemptMessage(wsAttemptMessage, retryPayload, retryCurrentTurn)
 				if !retrySafe {
@@ -5026,7 +5117,7 @@ func openAIRequestAllowsFailoverReplay(c *gin.Context) bool {
 	if c == nil || c.Request == nil {
 		return false
 	}
-	return !failoverClientGone(c)
+	return !service.OpenAIWSBridgeNoReplay(c.Request.Context()) && !failoverClientGone(c)
 }
 
 func openAIFirstOutputFailoverExhausted(failoverErr *service.UpstreamFailoverError, switchCount *int, requestCtx ...context.Context) bool {
@@ -5253,19 +5344,7 @@ func writePreviousResponseNotFoundWSError(ctx context.Context, conn *coderws.Con
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	payload, err := json.Marshal(gin.H{
-		"event_id": "evt_previous_response_not_found",
-		"type":     "error",
-		"status":   http.StatusBadRequest,
-		"error": gin.H{
-			"type":    "invalid_request_error",
-			"code":    "previous_response_not_found",
-			"message": "Previous response not found; reconnect with full input history.",
-		},
-	})
-	if err != nil {
-		payload = []byte(`{"event_id":"evt_previous_response_not_found","type":"error","status":400,"error":{"type":"invalid_request_error","code":"previous_response_not_found","message":"Previous response not found; reconnect with full input history."}}`)
-	}
+	payload := []byte(service.OpenAIWSPreviousResponseNotFoundEvent)
 	writeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	_ = conn.Write(writeCtx, coderws.MessageText, payload)

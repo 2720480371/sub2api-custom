@@ -138,6 +138,25 @@ type upstreamRetryTrackedBody struct {
 
 func (b *upstreamRetryTrackedBody) Close() error { b.closed = true; return nil }
 
+func TestWSBridgeSkipsConfiguredHTTPReplay(t *testing.T) {
+	ctx := WithOpenAIWSBridgeNoReplay(upstreamRetryTestContext(t, context.Background(), "currently overloaded", 2))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://upstream.test/v1/responses", strings.NewReader("{}"))
+	require.NoError(t, err)
+	req.Header.Set("Idempotency-Key", "client-request")
+	attempts := 0
+	resp, err := DoWithConfiguredUpstreamRetry(req, func(r *http.Request) (*http.Response, error) {
+		attempts++
+		require.Nil(t, r.GetBody)
+		require.Empty(t, r.Header.Get("Idempotency-Key"))
+		require.True(t, HTTPUpstreamRedirectsDisabled(r.Context()))
+		return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader("currently overloaded"))}, nil
+	})
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, 503, resp.StatusCode)
+	require.Equal(t, 1, attempts)
+}
+
 func TestUpstreamErrorRetryHTTPReplaysExactRequestAndClosesFailures(t *testing.T) {
 	ctx := upstreamRetryTestContext(t, context.Background(), "currently overloaded", 2)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://upstream.test/v1/responses", strings.NewReader(`{"input":"hello","stream":true}`))

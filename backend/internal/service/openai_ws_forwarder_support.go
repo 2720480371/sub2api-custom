@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -806,6 +809,47 @@ func (s *OpenAIGatewayService) HasPreviousResponseBinding(ctx context.Context, g
 	}
 	accountID, err := store.GetResponseAccount(ctx, derefGroupID(groupID), responseID)
 	return err == nil && accountID > 0
+}
+
+// Only a transient failure before the first frame may change transports.
+// A proxy can wrap an authorization, billing or TLS failure in a gateway 5xx.
+func canBridgeOpenAIWSDialFailure(ctx context.Context, dialErr *openAIWSDialError) bool {
+	if dialErr == nil || ctx.Err() != nil || errors.Is(dialErr, context.Canceled) {
+		return false
+	}
+	switch dialErr.StatusCode {
+	case 0, http.StatusRequestTimeout, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+	default:
+		// Includes authentication, payment, policy and rate-limit rejections.
+		return false
+	}
+	if dialErr.ResponseHeaders.Get("WWW-Authenticate") != "" || dialErr.ResponseHeaders.Get("Proxy-Authenticate") != "" ||
+		IsUpstreamBillingError(dialErr.StatusCode, dialErr.ResponseBody) {
+		return false
+	}
+	detail := strings.ToLower(dialErr.Error() + " " + string(dialErr.ResponseBody))
+	if hasOpenAIStreamProviderOrAuthErrorMarker(detail) {
+		return false
+	}
+	for _, marker := range []string{
+		"401", "402", "403", "407", "429", "auth", "credential", "api key", "permission", "denied", "policy", "safety",
+		"quota", "billing", "balance", "payment", "rate limit", "usage limit", "too many requests", "credit",
+		"tls", "ssl", "certificate", "x509", "鉴权", "权限", "策略", "额度", "余额", "限流", "证书",
+	} {
+		if strings.Contains(detail, marker) {
+			return false
+		}
+	}
+	if dialErr.StatusCode != 0 {
+		return true
+	}
+	// No HTTP response: accept only concrete connection failures, never an
+	// arbitrary proxy error or a string that happens to mention a timeout.
+	var opErr *net.OpError
+	return errors.Is(dialErr, context.DeadlineExceeded) || errors.Is(dialErr, io.EOF) || errors.Is(dialErr, io.ErrUnexpectedEOF) ||
+		errors.Is(dialErr, syscall.ECONNREFUSED) || errors.Is(dialErr, syscall.ECONNRESET) ||
+		errors.Is(dialErr, syscall.ENETUNREACH) || errors.Is(dialErr, syscall.EHOSTUNREACH) ||
+		(errors.As(dialErr, &opErr) && opErr.Timeout())
 }
 
 func classifyOpenAIWSAcquireError(err error) string {
